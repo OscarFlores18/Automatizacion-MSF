@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 export type TipoArchivo = 'RP' | 'NC';
@@ -72,6 +72,16 @@ export const paginaVacia = { total: 0, por_pagina: 50, filas: [] };
 @Injectable({ providedIn: 'root' })
 export class Api {
   private http = inject(HttpClient);
+  /** Contribuyentes con datos faltantes: el número de la pestaña. */
+  readonly incompletos = signal(0);
+
+  async contarIncompletos(): Promise<void> {
+    try {
+      this.incompletos.set((await this.get<Pagina<Contribuyente>>('contribuyentes', { filtro: 'incompletos' })).total);
+    } catch {
+      /* es solo un número de ayuda: el error ya lo muestra la pantalla */
+    }
+  }
 
   get<T>(ruta: string, params: Record<string, string | number> = {}): Promise<T> {
     return firstValueFrom(this.http.get<T>(`/api/${ruta}`, { params }));

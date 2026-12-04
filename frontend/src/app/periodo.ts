@@ -1,198 +1,260 @@
-import { CurrencyPipe, DatePipe } from '@angular/common';
+import { CurrencyPipe } from '@angular/common';
 import { Component, effect, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, Nota, Pagina, Problema, Resumen, Salida, TipoArchivo, explicar, nombrePeriodo, paginaVacia } from './api';
+import { Alerta } from './alerta';
+import { Ayuda } from './ayuda';
+import { CargaArchivo } from './carga-archivo';
+import { ConfirmModal } from './confirm-modal';
+import { CuitPipe } from './cuit.pipe';
+import { Encabezado } from './encabezado';
 import { Paginador } from './paginador';
+import { ToastService } from './toast';
+
+type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
 
 @Component({
-  imports: [CurrencyPipe, DatePipe, FormsModule, Paginador, RouterLink],
+  imports: [Alerta, Ayuda, CargaArchivo, ConfirmModal, CuitPipe, CurrencyPipe, Encabezado, FormsModule, Paginador, RouterLink],
   template: `
-    <h1 class="mb-4">{{ nombre(id()) }}</h1>
+    <app-encabezado [titulo]="nombre(id())" bajada="Cargá los TXT del mes, revisá lo que falta y generá los archivos para e-ARCIBA.">
+      <a class="mf-btn mf-btn-suave" routerLink="/">← Períodos</a>
+    </app-encabezado>
 
     @if (error().length) {
-      <div class="mensaje error mb-5" role="alert">
-        <p class="font-medium">{{ error()[0] }}</p>
-        @for (d of error().slice(1); track $index) { <p class="text-sm">{{ d }}</p> }
-      </div>
+      <app-alerta nivel="error" [titulo]="error()[0]" [mensajes]="error().slice(1)" [descartable]="true" (cerrado)="error.set([])" />
     }
 
     @if (resumen(); as r) {
-      <section class="mb-5 grid gap-5 md:grid-cols-2">
+      <div class="fx-grilla" data-tour="cargar">
         @for (a of archivos; track a.tipo) {
-          <div class="panel">
-            <h2>{{ a.titulo }}</h2>
-            <p class="mb-3 text-tenue">
-              @if (r.archivos[a.tipo]; as cargado) {
-                {{ cargado.nombre }}, {{ a.tipo === 'RP' ? r.operaciones : r.notas }} líneas, cargado el {{ cargado.cargado | date: 'dd/MM HH:mm' }}
-              } @else {
-                TXT en formato AGIP, {{ a.largo }} caracteres por línea
-              }
-            </p>
-            <label class="btn" [class.opacity-50]="ocupado()">
-              {{ r.archivos[a.tipo] ? 'Reemplazar TXT' : 'Cargar TXT' }}
-              <input type="file" accept=".txt" class="sr-only" [disabled]="ocupado()" (change)="subir(a.tipo, $event)" />
-            </label>
-            @if (a.tipo === 'NC' && r.archivos.NC) {
-              <span class="ml-3 text-sm text-tenue">Al reemplazarlo se pierden las decisiones tomadas.</span>
-            }
-          </div>
+          <app-carga-archivo
+            [titulo]="a.titulo"
+            [bajada]="a.bajada"
+            [ayuda]="a.ayuda"
+            [largo]="a.largo"
+            [nombre]="r.archivos[a.tipo]?.nombre"
+            [cargado]="r.archivos[a.tipo]?.cargado"
+            [lineas]="a.tipo === 'RP' ? r.operaciones : r.notas"
+            [ocupado]="ocupado()"
+            [subiendo]="subiendo() === a.tipo"
+            (archivo)="recibir(a.tipo, $event)"
+          />
         }
-      </section>
+      </div>
 
       @if (r.operaciones || r.notas) {
-        <section class="panel mb-5">
-          <dl class="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-5">
-            <div><dt class="text-tenue">Percepciones</dt><dd class="text-lg tabular-nums">{{ r.totales.percepciones | currency: 'ARS' : '$ ' }}</dd></div>
-            <div><dt class="text-tenue">Retenciones</dt><dd class="text-lg tabular-nums">{{ r.totales.retenciones | currency: 'ARS' : '$ ' }}</dd></div>
-            <div><dt class="text-tenue">NC incluidas</dt><dd class="text-lg tabular-nums">− {{ r.totales.notas_incluidas | currency: 'ARS' : '$ ' }}</dd></div>
-            <div><dt class="text-tenue">Estimado a pagar</dt><dd class="text-lg font-semibold tabular-nums">{{ r.totales.estimado | currency: 'ARS' : '$ ' }}</dd></div>
-            <div>
-              <dt class="text-tenue">{{ nombre(r.anterior.id) }}</dt>
-              <dd class="text-lg tabular-nums">
-                @if (r.anterior.estimado !== null) { {{ r.anterior.estimado | currency: 'ARS' : '$ ' }} } @else { <span class="text-tenue">Sin cargar</span> }
-              </dd>
-            </div>
-          </dl>
-          <p class="mt-3 text-sm text-tenue">El estimado es percepciones + retenciones − NC incluidas. Falta confirmar esta cuenta con quien liquida.</p>
+        <section class="mf-cards" aria-label="Totales del período">
+          <div class="mf-card"><span class="mf-card-etiq">Percepciones</span><span class="mf-card-num">{{ r.totales.percepciones | currency: 'ARS' : '$ ' }}</span></div>
+          <div class="mf-card"><span class="mf-card-etiq">Retenciones</span><span class="mf-card-num">{{ r.totales.retenciones | currency: 'ARS' : '$ ' }}</span></div>
+          <div class="mf-card"><span class="mf-card-etiq">NC incluidas</span><span class="mf-card-num">− {{ r.totales.notas_incluidas | currency: 'ARS' : '$ ' }}</span></div>
+          <div class="mf-card mf-card-acento">
+            <span class="mf-card-etiq">Estimado a pagar<app-ayuda texto="Percepciones + retenciones − notas de crédito incluidas. Falta confirmar esta cuenta con quien liquida." /></span>
+            <span class="mf-card-num">{{ r.totales.estimado | currency: 'ARS' : '$ ' }}</span>
+          </div>
+          <div class="mf-card">
+            <span class="mf-card-etiq">{{ nombre(r.anterior.id) }}</span>
+            @if (r.anterior.estimado !== null) { <span class="mf-card-num">{{ r.anterior.estimado | currency: 'ARS' : '$ ' }}</span> }
+            @else { <span class="mf-tenue my-auto">Sin cargar</span> }
+          </div>
         </section>
 
-        <section class="panel mb-5">
-          <h2 class="mb-2">Controles</h2>
-          <ul class="grid gap-2">
-            <li>
-              <span class="etiqueta mr-2" [class]="r.contribuyentes_incompletos ? 'error' : 'ok'">{{ r.contribuyentes_incompletos }}</span>
-              contribuyentes con datos faltantes, de {{ r.contribuyentes }}.
-              @if (r.contribuyentes_incompletos) { <a class="link" routerLink="/contribuyentes" [queryParams]="{ filtro: 'incompletos' }">Completar</a> }
-            </li>
-            <li>
-              <span class="etiqueta mr-2" [class]="r.contribuyentes_sin_verificar ? 'aviso' : 'ok'">{{ r.contribuyentes_sin_verificar }}</span>
-              contribuyentes sin verificar en AGIP. No impide generar.
-              @if (r.contribuyentes_sin_verificar) { <a class="link" routerLink="/contribuyentes" [queryParams]="{ filtro: 'sin_verificar' }">Ver</a> }
-            </li>
-            <li>
-              <span class="etiqueta mr-2" [class]="r.notas_pendientes ? 'error' : 'ok'">{{ r.notas_pendientes }}</span>
-              notas de crédito por decidir.
-            </li>
-            <li>
-              <span class="etiqueta mr-2" [class]="r.errores ? 'error' : 'ok'">{{ r.errores }}</span> errores y
-              <span class="etiqueta mx-1" [class]="r.avisos ? 'aviso' : 'ok'">{{ r.avisos }}</span> avisos.
-            </li>
-            <li><span class="etiqueta ok mr-2">{{ r.reemplazos }}</span> identificaciones reemplazadas respecto del TXT original.</li>
-          </ul>
-        </section>
+        <div class="fx-grilla">
+          <section class="mf-panel" aria-labelledby="t-revisar" data-tour="revisar">
+            <div>
+              <h2 id="t-revisar" class="m-0 text-lg font-bold">Revisá</h2>
+              <p class="mf-sub m-0 mt-1">Lo rojo impide generar. Lo amarillo es para mirar.</p>
+            </div>
+            <div class="fx-cuerpo">
+              <ul class="ar-controles">
+                <li>
+                  <span class="mf-badge" [class]="r.contribuyentes_incompletos ? 'mf-badge-error' : 'mf-badge-ok'">{{ r.contribuyentes_incompletos }}</span>
+                  <span class="flex-1">Contribuyentes con datos faltantes, de {{ r.contribuyentes }}</span>
+                  @if (r.contribuyentes_incompletos) { <a class="mf-btn mf-btn-chico" routerLink="/contribuyentes" [queryParams]="{ filtro: 'incompletos' }">Completar</a> }
+                </li>
+                <li>
+                  <span class="mf-badge" [class]="r.notas_pendientes ? 'mf-badge-error' : 'mf-badge-ok'">{{ r.notas_pendientes }}</span>
+                  <span class="flex-1">Notas de crédito por decidir</span>
+                  @if (r.notas_pendientes) { <button type="button" class="mf-btn mf-btn-chico" (click)="filtrar('pendientes'); irA('notas')">Decidir</button> }
+                </li>
+                <li>
+                  <span class="mf-badge" [class]="r.errores ? 'mf-badge-error' : 'mf-badge-ok'">{{ r.errores }}</span>
+                  <span class="flex-1">Errores en los datos</span>
+                  @if (r.errores) { <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="irA('problemas')">Ver</button> }
+                </li>
+                <li>
+                  <span class="mf-badge" [class]="r.avisos ? 'mf-badge-aviso' : 'mf-badge-ok'">{{ r.avisos }}</span>
+                  <span class="flex-1">Avisos</span>
+                  @if (r.avisos) { <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="irA('problemas')">Ver</button> }
+                </li>
+                <li>
+                  <span class="mf-badge" [class]="r.contribuyentes_sin_verificar ? 'mf-badge-aviso' : 'mf-badge-ok'">{{ r.contribuyentes_sin_verificar }}</span>
+                  <span class="flex-1">Contribuyentes sin verificar en AGIP</span>
+                  @if (r.contribuyentes_sin_verificar) { <a class="mf-btn mf-btn-suave mf-btn-chico" routerLink="/contribuyentes" [queryParams]="{ filtro: 'sin_verificar' }">Ver</a> }
+                </li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="mf-panel" aria-labelledby="t-generar" data-tour="generar">
+            <div>
+              <h2 id="t-generar" class="m-0 text-lg font-bold">Generá los archivos</h2>
+              <p class="mf-sub m-0 mt-1">
+                {{ r.reemplazos }} {{ r.reemplazos === 1 ? 'identificación corregida' : 'identificaciones corregidas' }} respecto del TXT original.
+              </p>
+            </div>
+            <div class="fx-cuerpo gap-3">
+              @if (r.impedimento) { <app-alerta nivel="aviso" [mensajes]="[r.impedimento]" /> }
+              @else { <app-alerta nivel="ok" [mensajes]="['Todo listo para generar.']" /> }
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" class="mf-btn" [disabled]="ocupado() || !!r.impedimento" [attr.aria-busy]="generando()" (click)="generar()">
+                  @if (generando()) { <span class="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true"></span> }
+                  {{ generando() ? 'Generando…' : 'Generar TXT para AGIP' }}
+                </button>
+                <a class="mf-btn mf-btn-suave" [href]="'/api/periodos/' + id() + '/excel'" (click)="avisarExcel()">Descargar Excel de revisión</a>
+              </div>
+              @if (generando()) { <p class="mf-ayuda m-0" role="status">Con archivos grandes puede tardar unos minutos.</p> }
+              @for (s of salidas(); track s.carpeta; let ultima = $first) {
+                <div class="border-t border-borde pt-3">
+                  <p class="m-0 mb-2 text-sm font-semibold">
+                    Generado el {{ fechaSalida(s.carpeta) }}
+                    @if (ultima) { <span class="mf-badge mf-badge-acento ml-1">Último</span> }
+                  </p>
+                  <div class="mf-chips">
+                    @for (a of s.archivos; track a) {
+                      <a class="mf-btn mf-btn-suave mf-btn-mini" [href]="'/api/periodos/' + id() + '/salidas/' + s.carpeta + '/' + a">{{ a }}</a>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          </section>
+        </div>
 
         @if (r.notas) {
-          <section class="panel mb-5 overflow-x-auto">
-            <div class="mb-3 flex flex-wrap items-center gap-3">
-              <h2 class="mr-auto">Notas de crédito</h2>
-              <select class="campo" aria-label="Filtrar notas de crédito" [(ngModel)]="filtro" (ngModelChange)="verNotas(1)">
-                <option value="todas">Todas</option>
-                <option value="pendientes">Por decidir</option>
-                <option value="no_encontradas">No encontradas o con diferencias</option>
-              </select>
+          <section class="mf-panel" id="notas" aria-labelledby="t-notas" data-tour="notas">
+            <div class="mf-panel-titulo">
+              <h2 id="t-notas">Notas de crédito</h2>
+              <span class="mf-sub">
+                No encontradas o con diferencias: {{ r.totales.notas_no_encontradas | currency: 'ARS' : '$ ' }}
+                <app-ayuda texto="Se busca el mismo comprobante, CUIT, norma y fecha en todos los períodos cargados. Nunca se cruza por importe." />
+              </span>
             </div>
-            <p class="mb-3">
-              No encontradas o con diferencias: <strong>{{ r.notas - (r.notas_por_estado['encontrada'] ?? 0) }}</strong>,
-              por {{ r.totales.notas_no_encontradas | currency: 'ARS' : '$ ' }}.
-            </p>
+            <div class="cl-filtros" role="group" aria-label="Filtrar notas de crédito">
+              @for (f of filtros(r); track f.id) {
+                <button type="button" class="cl-filtro" [class.activo]="filtro() === f.id" [class.cl-filtro-alerta]="f.alerta && f.cantidad > 0" [attr.aria-pressed]="filtro() === f.id" (click)="filtrar(f.id)">
+                  {{ f.texto }} <span class="cl-filtro-num">{{ f.cantidad }}</span>
+                </button>
+              }
+            </div>
             @if (elegidas().size) {
-              <div class="mensaje mb-3 flex flex-wrap items-center gap-3 bg-fondo">
-                <span>{{ elegidas().size }} elegida(s)</span>
-                <input class="campo grow" aria-label="Motivo" placeholder="Motivo (opcional)" maxlength="300" [(ngModel)]="motivo" />
-                <button class="btn" [disabled]="ocupado()" (click)="decidir('incluir')">Incluir en el TXT</button>
-                <button class="btn" [disabled]="ocupado()" (click)="decidir('excluir')">Excluir</button>
-                <button class="btn" [disabled]="ocupado()" (click)="decidir(null)">Quitar decisión</button>
+              <div class="mf-aviso mb-3 flex flex-wrap items-center gap-2">
+                <strong>{{ elegidas().size }} {{ elegidas().size === 1 ? 'elegida' : 'elegidas' }}</strong>
+                <input class="mf-input !w-auto min-w-48 flex-1" aria-label="Motivo" placeholder="Motivo (opcional)" maxlength="300" [(ngModel)]="motivo" />
+                <button type="button" class="mf-btn mf-btn-chico" [disabled]="ocupado()" (click)="decidir('incluir')">Incluir en el TXT</button>
+                <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="ocupado()" (click)="decidir('excluir')">Excluir</button>
+                <button type="button" class="mf-btn-link" [disabled]="ocupado()" (click)="decidir(null)">Quitar decisión</button>
               </div>
             }
-            <table class="tabla">
-              <thead>
-                <tr>
-                  <th><input type="checkbox" aria-label="Elegir toda la página" [checked]="todasElegidas()" (change)="elegirPagina()" /></th>
-                  <th>NC</th><th>Fecha</th><th>CUIT</th><th>Comprobante original</th><th class="num">A deducir</th><th>Búsqueda</th><th>En el TXT</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (n of notas().filas; track n.id) {
+            <div class="mf-scroll">
+              <table class="mf-tabla">
+                <thead>
                   <tr>
-                    <td><input type="checkbox" [attr.aria-label]="'Elegir NC ' + corto(n.nro_nc)" [checked]="elegidas().has(n.id)" (change)="elegir(n.id)" /></td>
-                    <td class="font-mono">{{ corto(n.nro_nc) }}</td>
-                    <td>{{ n.fecha_nc }}</td>
-                    <td class="font-mono">{{ n.documento }}</td>
-                    <td><span class="font-mono">{{ n.letra }} {{ corto(n.nro_comprobante) }}</span> del {{ n.fecha }}</td>
-                    <td class="num">{{ n.a_deducir | currency: 'ARS' : '$ ' }}</td>
-                    <td>
-                      <span class="etiqueta" [class]="n.estado === 'encontrada' ? 'ok' : 'aviso'">{{ estados[n.estado] }}</span>
-                      @if (n.detalle) { <p class="mt-1 text-tenue">{{ n.detalle }}</p> }
-                    </td>
-                    <td>
-                      <span class="etiqueta" [class]="n.incluida === null ? 'error' : n.incluida ? 'ok' : 'aviso'">
-                        {{ n.incluida === null ? 'Por decidir' : n.incluida ? 'Incluida' : 'Excluida' }}
-                      </span>
-                      @if (n.nota) { <p class="mt-1 text-tenue">{{ n.nota }}</p> }
-                    </td>
+                    <th><input type="checkbox" aria-label="Elegir toda la página" [checked]="todasElegidas()" (change)="elegirPagina()" /></th>
+                    <th>NC</th><th>Fecha</th><th>CUIT</th><th>Comprobante original</th><th class="num">A deducir</th><th>Búsqueda</th><th>En el TXT</th>
                   </tr>
-                } @empty {
-                  <tr><td colspan="8" class="text-tenue">Ninguna nota de crédito con este filtro.</td></tr>
-                }
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  @for (n of notas().filas; track n.id) {
+                    <tr class="mf-fila" [class.mf-fila-activa]="elegidas().has(n.id)" (click)="elegir(n.id)">
+                      <td><input type="checkbox" [attr.aria-label]="'Elegir NC ' + corto(n.nro_nc)" [checked]="elegidas().has(n.id)" (click)="$event.stopPropagation()" (change)="elegir(n.id)" /></td>
+                      <td class="mono font-semibold">{{ corto(n.nro_nc) }}</td>
+                      <td>{{ n.fecha_nc }}</td>
+                      <td class="mono">{{ n.documento | cuit }}</td>
+                      <td><span class="mono">{{ n.letra }} {{ corto(n.nro_comprobante) }}</span>&ngsp;<span class="mf-tenue">del {{ n.fecha }}</span></td>
+                      <td class="num">{{ n.a_deducir | currency: 'ARS' : '$ ' }}</td>
+                      <td class="ar-detalle">
+                        <span class="mf-badge" [class]="n.estado === 'encontrada' ? 'mf-badge-ok' : 'mf-badge-aviso'">{{ estados[n.estado] }}</span>
+                        @if (n.detalle) { <p>{{ n.detalle }}</p> }
+                      </td>
+                      <td>
+                        <span class="mf-badge" [class]="n.incluida === null ? 'mf-badge-error' : n.incluida ? 'mf-badge-acento' : ''">
+                          {{ n.incluida === null ? 'Por decidir' : n.incluida ? 'Incluida' : 'Excluida' }}
+                        </span>
+                        @if (n.nota) { <p class="mf-ayuda m-0 mt-1 max-w-56 truncate" [title]="n.nota">{{ n.nota }}</p> }
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="8" class="mf-tenue">Ninguna nota de crédito con este filtro.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
             <app-paginador [total]="notas().total" [porPagina]="notas().por_pagina" [pagina]="paginaNotas()" (cambiar)="verNotas($event)" />
           </section>
         }
 
         @if (problemas().total) {
-          <section class="panel mb-5 overflow-x-auto">
-            <h2>Errores y avisos</h2>
-            <p class="mb-3 text-tenue">Los datos del contribuyente se completan en la página. Lo demás se corrige en el TXT y se vuelve a cargar.</p>
-            <table class="tabla">
-              <thead><tr><th></th><th>Archivo</th><th class="num">Línea</th><th>CUIT</th><th>Problema</th></tr></thead>
-              <tbody>
-                @for (p of problemas().filas; track $index) {
-                  <tr>
-                    <td><span class="etiqueta" [class]="p.nivel">{{ p.nivel === 'error' ? 'Error' : 'Aviso' }}</span></td>
-                    <td>{{ p.archivo === 'RP' ? 'Percepciones/retenciones' : 'Notas de crédito' }}</td>
-                    <td class="num">{{ p.linea }}</td>
-                    <td class="font-mono">{{ p.documento }}</td>
-                    <td>{{ p.mensaje }}</td>
-                  </tr>
-                }
-              </tbody>
-            </table>
+          <section class="mf-panel" id="problemas" aria-labelledby="t-problemas">
+            <div class="mf-panel-titulo">
+              <h2 id="t-problemas">Errores y avisos</h2>
+              <span class="mf-sub">Los datos del contribuyente se completan en la página. Lo demás se corrige en el TXT y se vuelve a cargar.</span>
+            </div>
+            <div class="mf-scroll">
+              <table class="mf-tabla">
+                <thead><tr><th>Nivel</th><th>Archivo</th><th class="num">Línea</th><th>CUIT</th><th>Problema</th></tr></thead>
+                <tbody>
+                  @for (p of problemas().filas; track $index) {
+                    <tr>
+                      <td><span class="mf-badge" [class]="p.nivel === 'error' ? 'mf-badge-error' : 'mf-badge-aviso'">{{ p.nivel === 'error' ? 'Error' : 'Aviso' }}</span></td>
+                      <td>{{ p.archivo === 'RP' ? 'Percepciones y retenciones' : 'Notas de crédito' }}</td>
+                      <td class="num">{{ p.linea }}</td>
+                      <td class="mono">{{ p.documento | cuit }}</td>
+                      <td class="ar-detalle w-full">{{ p.mensaje }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
             <app-paginador [total]="problemas().total" [porPagina]="problemas().por_pagina" [pagina]="paginaProblemas()" (cambiar)="verProblemas($event)" />
           </section>
         }
-
-        <section class="panel">
-          <h2 class="mb-3">Generar</h2>
-          <div class="flex flex-wrap items-center gap-3">
-            <button class="btn btn-principal" [disabled]="ocupado() || !!r.impedimento" (click)="generar()">Generar TXT para AGIP</button>
-            <a class="btn" [href]="'/api/periodos/' + id() + '/excel'">Descargar Excel de revisión</a>
-            @if (ocupado()) { <span class="text-tenue" role="status">Procesando… con archivos grandes puede tardar unos minutos.</span> }
-            @else if (r.impedimento) { <span class="text-tenue">{{ r.impedimento }}</span> }
-          </div>
-          @for (s of salidas(); track s.carpeta) {
-            <div class="mt-4 border-t border-borde pt-3">
-              <p class="font-medium">{{ fechaSalida(s.carpeta) }}</p>
-              @for (a of s.archivos; track a) {
-                <a class="link mr-5" [href]="'/api/periodos/' + id() + '/salidas/' + s.carpeta + '/' + a">{{ a }}</a>
-              }
-            </div>
-          }
-        </section>
       }
     } @else if (!error().length) {
-      <p class="text-tenue">Cargando…</p>
+      <p class="mf-vacio">Cargando…</p>
     }
-  `,
+
+    <app-confirm-modal
+      [(abierto)]="confirmarNC"
+      titulo="¿Reemplazar las notas de crédito?"
+      textoConfirmar="Reemplazar"
+      [peligro]="true"
+      (confirmado)="confirmarReemplazoNC()"
+    >
+      Se guarda el TXT nuevo y se pierden las decisiones tomadas sobre las notas de crédito de este período. Esta acción no se puede deshacer.
+    </app-confirm-modal>
+`,
 })
 export class PeriodoDetalle {
   private api = inject(Api);
+  private toast = inject(ToastService);
   id = input.required<string>();
 
-  archivos: { tipo: TipoArchivo; titulo: string; largo: number }[] = [
-    { tipo: 'RP', titulo: 'Percepciones y retenciones', largo: 226 },
-    { tipo: 'NC', titulo: 'Notas de crédito', largo: 119 },
+  archivos: { tipo: TipoArchivo; titulo: string; bajada: string; ayuda: string; largo: number }[] = [
+    {
+      tipo: 'RP',
+      titulo: 'Percepciones y retenciones',
+      bajada: 'Las operaciones del mes.',
+      ayuda: 'El TXT con el diseño de registro de retenciones y percepciones de e-ARCIBA. El libro mayor todavía no se puede cargar directo.',
+      largo: 226,
+    },
+    {
+      tipo: 'NC',
+      titulo: 'Notas de crédito',
+      bajada: 'Se cruzan con los comprobantes de todos los períodos cargados.',
+      ayuda: 'El TXT con el diseño de registro de notas de crédito de e-ARCIBA. Si lo reemplazás, se pierden las decisiones tomadas.',
+      largo: 119,
+    },
   ];
   estados = { encontrada: 'Encontrada', con_diferencias: 'Con diferencias', no_encontrada: 'No encontrada' };
   nombre = nombrePeriodo;
@@ -205,8 +267,14 @@ export class PeriodoDetalle {
   paginaProblemas = signal(1);
   elegidas = signal<ReadonlySet<number>>(new Set());
   ocupado = signal(false);
+  generando = signal(false);
+  /** Qué panel está subiendo (muestra el spinner). */
+  subiendo = signal<TipoArchivo | null>(null);
+  /** Confirmación antes de pisar las NC ya decididas. */
+  confirmarNC = signal(false);
+  private pendiente: { tipo: TipoArchivo; archivo: File } | null = null;
   error = signal<string[]>([]);
-  filtro = 'todas';
+  filtro = signal<FiltroNotas>('todas');
   motivo = '';
 
   constructor() {
@@ -241,29 +309,77 @@ export class PeriodoDetalle {
     this.elegidas.set(this.todasElegidas() ? new Set() : new Set(this.notas().filas.map((n) => n.id)));
   }
 
-  subir(tipo: TipoArchivo, evento: Event) {
-    const control = evento.target as HTMLInputElement;
-    const archivo = control.files?.[0];
-    if (!archivo) return;
-    this.hacer(async () => {
-      await this.api.put(`periodos/${this.id()}/archivos/${tipo}`, archivo, { nombre: archivo.name });
-      await this.refrescar();
-    }).finally(() => (control.value = '')); // permite volver a elegir el mismo archivo
+  filtros(r: Resumen): { id: FiltroNotas; texto: string; cantidad: number; alerta: boolean }[] {
+    return [
+      { id: 'todas', texto: 'Todas', cantidad: r.notas, alerta: false },
+      { id: 'pendientes', texto: 'Por decidir', cantidad: r.notas_pendientes, alerta: true },
+      { id: 'no_encontradas', texto: 'No encontradas o con diferencias', cantidad: r.notas - (r.notas_por_estado['encontrada'] ?? 0), alerta: false },
+    ];
+  }
+
+  filtrar(filtro: FiltroNotas) {
+    this.filtro.set(filtro);
+    this.verNotas(1);
+  }
+
+  irA(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /** El cuadro ya controló que sea un .txt con contenido. Si pisa NC decididas, confirma antes. */
+  recibir(tipo: TipoArchivo, archivo: File) {
+    if (tipo === 'NC' && this.resumen()?.archivos.NC) {
+      this.pendiente = { tipo, archivo };
+      this.confirmarNC.set(true);
+      return;
+    }
+    void this.subir(tipo, archivo);
+  }
+
+  confirmarReemplazoNC() {
+    const pendiente = this.pendiente;
+    this.pendiente = null;
+    if (pendiente) void this.subir(pendiente.tipo, pendiente.archivo);
+  }
+
+  private async subir(tipo: TipoArchivo, archivo: File) {
+    this.subiendo.set(tipo);
+    try {
+      await this.hacer(async () => {
+        const { lineas } = await this.api.put<{ lineas: number }>(`periodos/${this.id()}/archivos/${tipo}`, archivo, { nombre: archivo.name });
+        await this.refrescar();
+        void this.api.contarIncompletos();
+        this.toast.ok(
+          tipo === 'RP' ? 'Percepciones y retenciones cargadas' : 'Notas de crédito cargadas',
+          `${archivo.name}: ${lineas} ${lineas === 1 ? 'línea' : 'líneas'}.`,
+        );
+      });
+    } finally {
+      this.subiendo.set(null);
+    }
   }
 
   decidir(decision: 'incluir' | 'excluir' | null) {
+    const cantidad = this.elegidas().size;
     this.hacer(async () => {
       await this.api.post(`periodos/${this.id()}/notas/decision`, { ids: [...this.elegidas()], decision, nota: this.motivo });
       this.motivo = '';
       await this.refrescar();
+      this.toast.ok('Decisión guardada', `${cantidad} ${cantidad === 1 ? 'nota de crédito' : 'notas de crédito'}.`);
     });
   }
 
   generar() {
-    this.hacer(async () => {
-      await this.api.post(`periodos/${this.id()}/generar`);
+    this.generando.set(true);
+    void this.hacer(async () => {
+      const { carpeta } = await this.api.post<{ carpeta: string }>(`periodos/${this.id()}/generar`);
       this.salidas.set(await this.api.get(`periodos/${this.id()}/salidas`));
-    });
+      this.toast.ok('TXT para AGIP generados', `Carpeta ${carpeta}.`);
+    }).finally(() => this.generando.set(false));
+  }
+
+  avisarExcel() {
+    this.toast.info('Bajando el Excel de revisión', 'Se guarda en la carpeta de descargas del navegador.');
   }
 
   verNotas(pagina: number) {
@@ -275,7 +391,7 @@ export class PeriodoDetalle {
   }
 
   private async cargarNotas(pagina: number) {
-    this.notas.set(await this.api.get(`periodos/${this.id()}/notas`, { pagina, filtro: this.filtro }));
+    this.notas.set(await this.api.get(`periodos/${this.id()}/notas`, { pagina, filtro: this.filtro() }));
     this.paginaNotas.set(pagina);
     this.elegidas.set(new Set());
   }

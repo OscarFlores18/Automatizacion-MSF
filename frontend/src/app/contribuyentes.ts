@@ -1,85 +1,110 @@
 import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Alerta } from './alerta';
 import { Api, Contribuyente, Pagina, explicar, paginaVacia } from './api';
+import { CuitPipe } from './cuit.pipe';
+import { Encabezado } from './encabezado';
 import { Paginador } from './paginador';
+import { ToastService } from './toast';
 
 @Component({
-  imports: [DatePipe, FormsModule, Paginador],
+  imports: [Alerta, CuitPipe, DatePipe, Encabezado, FormsModule, Paginador, RouterLink],
   template: `
-    <h1>Contribuyentes</h1>
-    <p class="mb-4 text-tenue">
-      Verificá cada CUIT en AGIP y guardalo acá. Lo guardado se usa en todos los períodos y reemplaza lo que diga el TXT.
-    </p>
+    <app-encabezado titulo="Contribuyentes" bajada="Verificá cada CUIT en AGIP y guardalo acá. Se usa en todos los períodos y reemplaza lo que diga el TXT." />
 
-    <form class="mb-4 flex flex-wrap items-end gap-3" (ngSubmit)="cargar(1)">
-      <label class="grid gap-1">Buscar
-        <input class="campo w-72" name="buscar" placeholder="CUIT o razón social" [(ngModel)]="buscar" />
-      </label>
-      <label class="grid gap-1">Mostrar
-        <select class="campo" name="filtro" [(ngModel)]="filtro" (ngModelChange)="cargar(1)">
-          <option value="todos">Todos</option>
-          <option value="incompletos">Con datos faltantes</option>
-          <option value="sin_verificar">Sin verificar</option>
-        </select>
-      </label>
-      <button class="btn">Buscar</button>
-    </form>
+    @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 
-    @if (error().length) { <p class="mensaje error mb-4" role="alert">{{ error()[0] }}</p> }
-
-    <div class="panel overflow-x-auto">
-      <table class="tabla">
-        <thead><tr><th>CUIT</th><th>Razón social</th><th>Situación IB</th><th>N.º de inscripción</th><th>Verificado</th><th></th></tr></thead>
-        <tbody>
-          @for (c of datos().filas; track c.documento) {
+    <section class="mf-panel" aria-labelledby="t-lista" data-tour="lista-contribuyentes">
+      <div class="mf-panel-titulo">
+        <h2 id="t-lista">Listado</h2>
+        <span class="mf-sub">{{ datos().total }} {{ datos().total === 1 ? 'contribuyente' : 'contribuyentes' }}</span>
+        <form class="mf-filtros !gap-2" role="search" (ngSubmit)="cargar(1)">
+          <input class="mf-input !w-64" type="search" name="buscar" placeholder="Buscar CUIT o razón social…" aria-label="Buscar contribuyente" [(ngModel)]="buscar" />
+          <button class="mf-btn mf-btn-suave">Buscar</button>
+        </form>
+      </div>
+      <div class="cl-filtros" role="group" aria-label="Filtrar contribuyentes">
+        @for (f of filtros; track f.id) {
+          <button type="button" class="cl-filtro" [class.activo]="filtro() === f.id" [attr.aria-pressed]="filtro() === f.id" (click)="filtro.set(f.id); cargar(1)">
+            {{ f.texto }}
+            @if (f.id === 'incompletos' && api.incompletos()) { <span class="cl-filtro-num">{{ api.incompletos() }}</span> }
+          </button>
+        }
+      </div>
+      <div class="mf-scroll">
+        <table class="mf-tabla">
+          <thead>
             <tr>
-              <td class="font-mono">{{ c.documento }}</td>
-              <td>{{ c.razon_social }}</td>
-              @if (editando() === c.documento) {
-                <td>
-                  <select class="campo" aria-label="Situación IB" [(ngModel)]="situacion">
-                    @for (s of situaciones; track s.codigo) { <option [value]="s.codigo">{{ s.codigo }} · {{ s.nombre }}</option> }
-                  </select>
-                </td>
-                <td>
-                  @if (situacion === '1') {
-                    <input class="campo w-40 font-mono" aria-label="Número de inscripción" placeholder="10 dígitos" [(ngModel)]="inscripcion" (keydown.enter)="guardar(c)" />
-                  } @else {
-                    <span class="text-tenue">{{ situacion === '4' ? 'Va en ceros' : 'Va el CUIT' }}</span>
+              <th>CUIT</th><th>Razón social</th><th>Situación IB</th>
+              <th>N.º de inscripción</th><th>Verificado</th><th><span class="sr-only">Acciones</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (c of datos().filas; track c.documento) {
+              <tr [class.mf-fila-activa]="editando() === c.documento">
+                <td class="mono">{{ c.documento | cuit }}</td>
+                <td class="font-semibold">{{ c.razon_social }}</td>
+                @if (editando() === c.documento) {
+                  <td>
+                    <select class="mf-select !w-56" aria-label="Situación IB" [(ngModel)]="situacion">
+                      @for (s of situaciones; track s.codigo) { <option [value]="s.codigo">{{ s.codigo }} · {{ s.nombre }}</option> }
+                    </select>
+                  </td>
+                  <td>
+                    @if (situacion === '1') {
+                      <input class="mf-input mono !w-40" aria-label="Número de inscripción" placeholder="10 dígitos" [(ngModel)]="inscripcion" (keydown.enter)="guardar(c)" (keydown.escape)="editando.set(null)" />
+                    } @else {
+                      <span class="mf-tenue">{{ situacion === '4' ? 'Va en ceros' : 'Va el CUIT' }}</span>
+                    }
+                  </td>
+                  <td></td>
+                  <td class="num">
+                    <button type="button" class="mf-btn mf-btn-chico" (click)="guardar(c)">Guardar</button>
+                    <button type="button" class="mf-btn mf-btn-suave mf-btn-chico ml-2" (click)="editando.set(null)">Cancelar</button>
+                  </td>
+                } @else {
+                  <td>
+                    @if (c.situacion) { {{ c.situacion }} · {{ nombreSituacion(c.situacion) }} }
+                    @else { <span class="mf-badge mf-badge-error">Falta</span> }
+                  </td>
+                  <td>
+                    @if (c.inscripcion) { <span class="mono">{{ c.inscripcion }}</span> } @else { <span class="mf-badge mf-badge-error">Falta</span> }
+                  </td>
+                  <td>
+                    @if (c.verificado) { <span class="mf-badge mf-badge-ok">{{ c.verificado | date: 'dd/MM/yyyy' }}</span> } @else { <span class="mf-badge mf-badge-aviso">Sin verificar</span> }
+                  </td>
+                  <td class="num">
+                    <button type="button" class="mf-btn mf-btn-chico" [class.mf-btn-suave]="c.verificado || (c.situacion && c.inscripcion)" [attr.aria-label]="(c.verificado ? 'Cambiar ' : 'Verificar ') + c.razon_social" (click)="editar(c)">{{ c.verificado ? 'Cambiar' : 'Verificar' }}</button>
+                  </td>
+                }
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="mf-tenue">
+                  @if (cargando()) { Cargando… }
+                  @else if (buscar || filtro() !== 'todos') { Nada que mostrar con esos filtros. }
+                  @else {
+                    <div class="cf-vacio">
+                      <strong>Todavía no hay contribuyentes</strong>
+                      <p>Aparecen solos cuando cargás el TXT de percepciones y retenciones de un período.</p>
+                      <a class="mf-btn" routerLink="/">Ir a Períodos</a>
+                    </div>
                   }
                 </td>
-                <td></td>
-                <td class="whitespace-nowrap">
-                  <button class="btn btn-principal" (click)="guardar(c)">Guardar</button>
-                  <button class="btn ml-2" (click)="editando.set(null)">Cancelar</button>
-                </td>
-              } @else {
-                <td>
-                  @if (c.situacion) { {{ c.situacion }} · {{ nombreSituacion(c.situacion) }} }
-                  @else { <span class="etiqueta error">Falta</span> }
-                </td>
-                <td class="font-mono">
-                  @if (c.inscripcion) { {{ c.inscripcion }} } @else { <span class="etiqueta error font-sans">Falta</span> }
-                </td>
-                <td>
-                  @if (c.verificado) { {{ c.verificado | date: 'dd/MM/yyyy' }} } @else { <span class="etiqueta aviso">No</span> }
-                </td>
-                <td><button class="link" (click)="editar(c)">{{ c.verificado ? 'Cambiar' : 'Verificar' }}</button></td>
-              }
-            </tr>
-          } @empty {
-            <tr><td colspan="6" class="text-tenue">No hay contribuyentes para mostrar. Aparecen solos al cargar el TXT de percepciones y retenciones.</td></tr>
-          }
-        </tbody>
-      </table>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
       <app-paginador [total]="datos().total" [porPagina]="datos().por_pagina" [pagina]="pagina()" (cambiar)="cargar($event)" />
-    </div>
+    </section>
   `,
 })
 export class Contribuyentes {
-  private api = inject(Api);
+  protected api = inject(Api);
+  private toast = inject(ToastService);
   situaciones = [
     { codigo: '1', nombre: 'Local' },
     { codigo: '2', nombre: 'Convenio Multilateral' },
@@ -90,7 +115,13 @@ export class Contribuyentes {
   editando = signal<string | null>(null);
   error = signal<string[]>([]);
   buscar = '';
-  filtro = inject(ActivatedRoute).snapshot.queryParamMap.get('filtro') ?? 'todos';
+  filtro = signal(inject(ActivatedRoute).snapshot.queryParamMap.get('filtro') ?? 'todos');
+  cargando = signal(true);
+  filtros = [
+    { id: 'todos', texto: 'Todos' },
+    { id: 'incompletos', texto: 'Con datos faltantes' },
+    { id: 'sin_verificar', texto: 'Sin verificar' },
+  ];
   situacion = '';
   inscripcion = '';
 
@@ -104,12 +135,14 @@ export class Contribuyentes {
 
   async cargar(pagina: number) {
     try {
-      this.datos.set(await this.api.get('contribuyentes', { pagina, filtro: this.filtro, buscar: this.buscar }));
+      this.datos.set(await this.api.get('contribuyentes', { pagina, filtro: this.filtro(), buscar: this.buscar }));
       this.pagina.set(pagina);
       this.editando.set(null);
       this.error.set([]);
     } catch (e) {
       this.error.set(explicar(e));
+    } finally {
+      this.cargando.set(false);
     }
   }
 
@@ -130,6 +163,8 @@ export class Contribuyentes {
       this.datos.update((d) => ({ ...d, filas: d.filas.map((x) => (x.documento === c.documento ? guardado : x)) }));
       this.editando.set(null);
       this.error.set([]);
+      void this.api.contarIncompletos();
+      this.toast.ok('Contribuyente guardado', c.razon_social);
     } catch (e) {
       this.error.set(explicar(e));
     }

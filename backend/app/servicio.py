@@ -367,9 +367,9 @@ def impedimento(ev: Evaluacion) -> str | None:
         return "Todavía no hay archivos cargados."
     motivos = []
     if ev.errores:
-        motivos.append(f"corregir {ev.errores} error(es)")
+        motivos.append(f"corregir {ev.errores} {'error' if ev.errores == 1 else 'errores'}")
     if ev.pendientes:
-        motivos.append(f"decidir {ev.pendientes} nota(s) de crédito")
+        motivos.append(f"decidir {ev.pendientes} {'nota' if ev.pendientes == 1 else 'notas'} de crédito")
     return f"Falta {' y '.join(motivos)}." if motivos else None
 
 

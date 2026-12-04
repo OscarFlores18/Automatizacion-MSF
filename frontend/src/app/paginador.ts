@@ -4,10 +4,10 @@ import { Component, computed, input, output } from '@angular/core';
   selector: 'app-paginador',
   template: `
     @if (paginas() > 1) {
-      <div class="mt-3 flex items-center gap-3">
-        <button class="btn" [disabled]="pagina() <= 1" (click)="cambiar.emit(pagina() - 1)">Anterior</button>
-        <span>Página {{ pagina() }} de {{ paginas() }}</span>
-        <button class="btn" [disabled]="pagina() >= paginas()" (click)="cambiar.emit(pagina() + 1)">Siguiente</button>
+      <div class="mt-3 flex items-center justify-end gap-3">
+        <span class="mf-sub">Página {{ pagina() }} de {{ paginas() }}</span>
+        <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="pagina() <= 1" (click)="cambiar.emit(pagina() - 1)">Anterior</button>
+        <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="pagina() >= paginas()" (click)="cambiar.emit(pagina() + 1)">Siguiente</button>
       </div>
     }
   `,

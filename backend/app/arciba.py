@@ -112,7 +112,7 @@ def leer_lineas(contenido: bytes, tipo: str) -> list[tuple[int, str]]:
         lineas.append((numero, texto))
     if malas:
         raise ArchivoInvalido(
-            f"El archivo no tiene el formato de AGIP: {len(malas)} línea(s) con otro largo.",
+            f"El archivo no tiene el formato de AGIP: {len(malas)} {'línea' if len(malas) == 1 else 'líneas'} con otro largo.",
             malas[:20],
         )
     if not lineas:
