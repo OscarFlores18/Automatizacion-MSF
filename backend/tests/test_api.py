@@ -1,0 +1,129 @@
+from io import BytesIO
+
+from fabrica import CUIT_CM, CUIT_LOCAL, CUIT_OTRO, imp, nc, rp, txt
+from openpyxl import load_workbook
+
+
+def crear(api, mes=10):
+    assert api.post("/api/periodos", json={"anio": 2026, "mes": mes}).status_code == 201
+    return f"/api/periodos/2026-{mes:02d}"
+
+
+def subir(api, url, tipo, *registros):
+    r = api.put(f"{url}/archivos/{tipo}", params={"nombre": "mayor.txt"}, content=txt(tipo, *registros))
+    assert r.status_code == 200, r.text
+
+
+def descargar(api, url, prefijo):
+    salida = api.get(f"{url}/salidas").json()[0]
+    nombre = next(a for a in salida["archivos"] if a.startswith(prefijo))
+    return api.get(f"{url}/salidas/{salida['carpeta']}/{nombre}").content
+
+
+def test_flujo_completo(api):
+    url = crear(api)
+    subir(
+        api, url, "RP",
+        rp(inscripcion_ib="90112345678"),  # CM con número de jurisdicción: va el CUIT
+        rp(documento=CUIT_LOCAL, situacion_ib="1", inscripcion_ib="0" * 11, nro_comprobante="5".zfill(16)),
+        rp(documento=CUIT_OTRO, situacion_ib="4", inscripcion_ib="99999999999", nro_comprobante="6".zfill(16)),
+    )
+    subir(api, url, "NC", nc(), nc(nro_nc="78".zfill(12), nro_comprobante="999".zfill(16)))
+
+    resumen = api.get(url).json()
+    assert resumen["contribuyentes_incompletos"] == 1
+    assert resumen["notas_por_estado"] == {"encontrada": 1, "no_encontrada": 1}
+    assert resumen["errores"] == 1 and resumen["notas_pendientes"] == 1
+    assert resumen["totales"]["estimado"] == "65.00"  # 75 − 10; la pendiente no descuenta
+    assert api.post(f"{url}/generar").status_code == 409
+
+    r = api.put(f"/api/contribuyentes/{CUIT_LOCAL}", json={"situacion": "1", "inscripcion": "123"})
+    assert r.status_code == 409
+    r = api.put(f"/api/contribuyentes/{CUIT_LOCAL}", json={"situacion": "1", "inscripcion": "12345678-90"})
+    assert r.json()["inscripcion"] == "01234567890"
+
+    [pendiente] = api.get(f"{url}/notas", params={"filtro": "pendientes"}).json()["filas"]
+    decision = {"ids": [pendiente["id"]], "decision": "excluir", "nota": "No es nuestra"}
+    assert api.post(f"{url}/notas/decision", json=decision).status_code == 204
+
+    assert api.post(f"{url}/generar").status_code == 201
+    lineas = descargar(api, url, "ARCIBA_RP").decode("utf-8").split("\r\n")
+    assert lineas.pop() == "" and all(len(linea) == 226 for linea in lineas)
+    assert [linea[87:99] for linea in lineas] == ["2" + CUIT_CM, "101234567890", "4" + "0" * 11]
+    assert descargar(api, url, "ARCIBA_NC") == txt("NC", nc())
+
+    libro = load_workbook(BytesIO(descargar(api, url, "Revision")))
+    hoja = libro["Notas de crédito"]
+    assert [hoja.cell(f, 1).fill.fgColor.rgb for f in (2, 3)] == ["00FFF2CC", "00F8CBAD"]
+    assert libro["Contribuyentes"]["A2"].value in (CUIT_CM, CUIT_LOCAL, CUIT_OTRO)  # texto, no número
+    movimientos = libro["Movimientos"]
+    assert movimientos["A1"].font.bold and not movimientos["A2"].font.bold
+    assert movimientos["I2"].value == 1210 and movimientos["I2"].number_format == "#,##0.00"
+
+
+def test_nc_busca_en_meses_anteriores_y_no_adivina(api):
+    septiembre, octubre = crear(api, 9), crear(api, 10)
+    subir(api, septiembre, "RP", rp(fecha="10/09/2026"))
+    subir(
+        api, octubre, "NC",
+        nc(fecha="10/09/2026"),
+        nc(nro_nc="2".zfill(12), fecha="11/09/2026"),  # mismo comprobante, otra fecha
+        nc(nro_nc="3".zfill(12), fecha="10/09/2026", documento=CUIT_OTRO),  # mismo número e importe, otro cliente
+    )
+    estados = [n["estado"] for n in api.get(f"{octubre}/notas").json()["filas"]]
+    assert estados == ["encontrada", "con_diferencias", "no_encontrada"]
+    assert api.get(octubre).json()["anterior"] == {"id": "2026-09", "estimado": "25.00"}
+
+
+def test_avisa_si_las_nc_superan_al_comprobante(api):
+    url = crear(api)
+    subir(api, url, "RP", rp())
+    grande = {"monto_nc": imp("600.00"), "a_deducir": imp("15.00")}
+    subir(api, url, "NC", nc(**grande), nc(nro_nc="9".zfill(12), **grande))
+    [problema] = api.get(f"{url}/problemas").json()["filas"]
+    assert problema["nivel"] == "aviso" and problema["campo"] == "monto_nc"
+
+
+def test_lo_verificado_no_se_pisa_al_volver_a_cargar(api):
+    url = crear(api)
+    subir(api, url, "RP", rp())
+    api.put(f"/api/contribuyentes/{CUIT_CM}", json={"situacion": "1", "inscripcion": "1234567890"})
+    subir(api, url, "RP", rp())
+    resumen = api.get(url).json()
+    assert resumen["operaciones"] == 1 and resumen["reemplazos"] == 1
+    [c] = api.get("/api/contribuyentes").json()["filas"]
+    assert c["situacion"] == "1"
+
+
+def test_situaciones_contradictorias_las_define_una_persona(api):
+    url = crear(api)
+    subir(api, url, "RP", rp(), rp(situacion_ib="4", inscripcion_ib="0" * 11, nro_comprobante="8".zfill(16)))
+    assert api.get(url).json()["contribuyentes_incompletos"] == 1
+
+
+def test_un_archivo_malo_no_borra_el_anterior(api):
+    url = crear(api)
+    subir(api, url, "RP", rp())
+    r = api.put(f"{url}/archivos/RP", params={"nombre": "x.txt"}, content=b"cualquier cosa")
+    assert r.status_code == 422 and r.json()["detalles"]
+    assert api.get(url).json()["operaciones"] == 1
+
+
+def test_excel_no_interpreta_formulas(api):
+    url = crear(api)
+    subir(api, url, "RP", rp(razon_social="=1+1".ljust(30)))
+    libro = load_workbook(BytesIO(api.get(f"{url}/excel").content))
+    assert libro["Contribuyentes"]["B2"].value == "=1+1"
+    assert libro["Contribuyentes"]["B2"].data_type == "s"
+
+
+def test_seguridad_local(api):
+    assert api.get("/api/salud", headers={"origin": "https://otra.com"}).status_code == 403
+    assert api.get("/api/salud", headers={"host": "otra.com"}).status_code == 400
+    assert api.get("/api/salud", headers={"origin": "http://localhost:4220"}).status_code == 200
+    url = crear(api)
+    assert api.get(f"{url}/salidas/..%5C..%5C/arciba.db").status_code == 404
+
+
+def test_periodo_inexistente(api):
+    assert api.get("/api/periodos/2030-01").status_code == 404

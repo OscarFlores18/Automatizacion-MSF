@@ -1,0 +1,82 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, monospace;
+  --color-fondo: #f4f6fa;
+  --color-borde: #d5deee;
+  --color-texto: #1f2a37;
+  --color-tenue: #5b687a;
+  --color-acento: #2563eb;
+  --color-marino: #1b2f57;
+  --color-ok: #276749;
+  --color-ok-suave: #e8f5ed;
+  --color-error: #9b2c2c;
+  --color-error-suave: #fcecec;
+  --color-aviso: #7a4f0f;
+  --color-aviso-suave: #fdf1d8;
+}
+
+@layer base {
+  body {
+    @apply bg-fondo text-texto font-sans text-[15px];
+  }
+  h1 {
+    @apply text-2xl font-semibold;
+  }
+  h2 {
+    @apply text-lg font-semibold;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-acento);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-lg border border-borde bg-white p-5;
+  }
+  .btn {
+    @apply inline-flex min-h-10 cursor-pointer items-center justify-center rounded-md border border-borde bg-white px-4 py-1.5 font-medium whitespace-nowrap hover:bg-fondo;
+  }
+  .btn:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+  .btn-principal {
+    @apply border-acento bg-acento text-white hover:bg-blue-700;
+  }
+  .campo {
+    @apply min-h-10 rounded-md border border-borde bg-white px-3;
+  }
+  .link {
+    @apply text-acento cursor-pointer font-medium hover:underline;
+  }
+  .etiqueta {
+    @apply inline-block rounded px-2 py-0.5 text-sm font-medium whitespace-nowrap;
+  }
+  .ok {
+    @apply bg-ok-suave text-ok;
+  }
+  .error {
+    @apply bg-error-suave text-error;
+  }
+  .aviso {
+    @apply bg-aviso-suave text-aviso;
+  }
+  .mensaje {
+    @apply rounded-md px-4 py-3;
+  }
+  .tabla {
+    @apply w-full border-collapse text-left text-sm;
+  }
+  .tabla th {
+    @apply border-b border-borde px-3 py-2 font-semibold whitespace-nowrap text-tenue;
+  }
+  .tabla td {
+    @apply border-b border-borde/60 px-3 py-2 align-middle;
+  }
+  .num {
+    @apply text-right whitespace-nowrap tabular-nums;
+  }
+}

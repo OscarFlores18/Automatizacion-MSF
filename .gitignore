@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+.angular/
+dist/
+# Datos fiscales: nunca a git
+backend/datos/
+muestras/
+salidas/
+*.log
