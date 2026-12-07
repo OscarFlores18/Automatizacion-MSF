@@ -43,12 +43,12 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     },
   ],
   periodo: [
-    { objetivo: '', titulo: 'El período, paso a paso', texto: 'Son 3 pasos: cargar los TXT, revisar lo que falta y generar los archivos para AGIP.' },
+    { objetivo: '', titulo: 'El período, paso a paso', texto: 'Son 3 pasos: cargar los archivos, revisar lo que falta y generar los archivos para AGIP.' },
     {
       objetivo: 'cargar',
-      titulo: 'Cargá los TXT',
-      texto: 'Arrastrá cada archivo a su cuadro o hacé clic para elegirlo. Tienen que estar en el formato de AGIP.',
-      puntos: ['Si el formato no es el de AGIP, te dice qué líneas están mal y no cambia nada de lo cargado.', 'Para reemplazar un archivo, soltá el nuevo encima.'],
+      titulo: 'Cargá los archivos',
+      texto: 'Arrastrá cada archivo a su cuadro o hacé clic para elegirlo. Percepciones y retenciones van en Excel, cada una en su cuadro; las notas de crédito, en el TXT de AGIP.',
+      puntos: ['Si algo no se puede leer, te dice qué filas o líneas están mal y no cambia nada de lo cargado.', '¿Qué columnas lleva el Excel? Bajá la plantilla de cada cuadro.', 'Para reemplazar un archivo, soltá el nuevo encima.'],
     },
     { objetivo: 'revisar', titulo: 'Revisá', texto: 'Lo rojo impide generar; lo amarillo es para mirar. Cada botón te lleva a resolverlo.' },
     { objetivo: 'generar', titulo: 'Generá', texto: 'Cuando no queda nada en rojo se habilita el botón. Cada vez que generás queda una copia con fecha y hora.' },

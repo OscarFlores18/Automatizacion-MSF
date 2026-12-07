@@ -13,11 +13,12 @@ from threading import RLock
 from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
-from . import arciba
+from . import arciba, planilla
 from .arciba import Problema, Registro
 from .db import DATOS, Archivo, Contribuyente, Operacion, Periodo
 
 ENCONTRADA, CON_DIFERENCIAS, NO_ENCONTRADA = "encontrada", "con_diferencias", "no_encontrada"
+TIPOS_RP = ("RP", "P", "R")  # archivos que traen percepciones o retenciones
 LOTE = 500  # SQLite limita la cantidad de parámetros por consulta
 
 
@@ -100,10 +101,30 @@ def crear_periodo(s: Session, anio: int, mes: int) -> str:
     return periodo_id
 
 
-def cargar_archivo(s: Session, periodo_id: str, tipo: str, nombre: str, contenido: bytes) -> int:
-    """Guarda el original y reemplaza lo cargado antes de ese tipo en el período."""
+def _lineas_de(contenido: bytes, tipo: str) -> tuple[list[tuple[int, str]], int]:
+    """(líneas AGIP, cuántas se dejaron de lado por ser del otro tipo de operación)."""
+    if tipo in ("RP", "NC"):
+        return arciba.leer_lineas(contenido, tipo), 0
+    operacion = planilla.OPERACIONES[tipo]
+    if planilla.es_excel(contenido):
+        return planilla.leer(contenido, operacion), 0
+    # Un TXT de AGIP trae las dos cosas juntas: de este cuadro solo se toma lo suyo.
+    todas = arciba.leer_lineas(contenido, "RP")
+    propias = [(n, texto) for n, texto in todas if texto[0] == operacion]
+    if not propias:
+        raise arciba.ArchivoInvalido(f"El TXT no tiene {planilla.NOMBRES[operacion]}.")
+    return propias, len(todas) - len(propias)
+
+
+def cargar_archivo(s: Session, periodo_id: str, tipo: str, nombre: str, contenido: bytes) -> dict:
+    """Guarda el original y reemplaza lo cargado antes de ese tipo en el período.
+
+    ``tipo``: «P» o «R» (Excel o TXT de percepciones o de retenciones), «RP» (TXT con las
+    dos cosas) o «NC». Percepciones y retenciones terminan siempre como líneas «RP».
+    """
     buscar_periodo(s, periodo_id)
-    registros = [(n, texto, arciba.separar(texto, tipo)) for n, texto in arciba.leer_lineas(contenido, tipo)]
+    lineas, ignoradas = _lineas_de(contenido, tipo)
+    registros = [(n, texto, arciba.separar(texto, "RP" if tipo != "NC" else "NC")) for n, texto in lineas]
 
     nombre = re.sub(r"[^\w.\- ]", "_", Path(nombre).name)[-120:] or "archivo.txt"
     carpeta = DATOS / "originales" / periodo_id
@@ -111,25 +132,39 @@ def cargar_archivo(s: Session, periodo_id: str, tipo: str, nombre: str, contenid
     (carpeta / f"{datetime.now():%Y-%m-%d_%H%M%S_%f}_{tipo}_{nombre}").write_bytes(contenido)
 
     with candado:
-        de_este_tipo = select(Archivo).where(Archivo.periodo_id == periodo_id, Archivo.tipo == tipo)
-        for anterior in s.scalars(de_este_tipo).all():
-            s.execute(delete(Operacion).where(Operacion.archivo_id == anterior.id))
-            s.delete(anterior)
+        del_periodo = select(Archivo.id).where(Archivo.periodo_id == periodo_id)
+        if tipo == "NC":
+            s.execute(delete(Operacion).where(Operacion.archivo_id.in_(del_periodo.where(Archivo.tipo == "NC"))))
+        else:
+            reemplazadas = delete(Operacion).where(
+                Operacion.archivo_id.in_(del_periodo.where(Archivo.tipo.in_(TIPOS_RP))), Operacion.tipo == "RP"
+            )
+            if tipo != "RP":
+                reemplazadas = reemplazadas.where(Operacion.texto.startswith(planilla.OPERACIONES[tipo]))
+            s.execute(reemplazadas)
+        # Un archivo que se quedó sin líneas ya no está cargado.
+        for vacio in s.scalars(
+            select(Archivo).where(
+                Archivo.periodo_id == periodo_id,
+                ~select(Operacion.id).where(Operacion.archivo_id == Archivo.id).exists(),
+            )
+        ).all():
+            s.delete(vacio)
         archivo = Archivo(periodo_id=periodo_id, tipo=tipo, nombre=nombre)
         s.add(archivo)
         s.flush()
         s.execute(
             insert(Operacion),
             [
-                {"archivo_id": archivo.id, "tipo": tipo, "linea": numero, "texto": texto,
+                {"archivo_id": archivo.id, "tipo": "NC" if tipo == "NC" else "RP", "linea": numero, "texto": texto,
                  "clave": arciba.clave_comprobante(r)}
                 for numero, texto, r in registros
             ],
         )
-        if tipo == "RP":
+        if tipo != "NC":
             _registrar_contribuyentes(s, [r for _, _, r in registros])
         _guardar(s)
-    return len(registros)
+    return {"lineas": len(registros), "ignoradas": ignoradas}
 
 
 # --- Contribuyentes ------------------------------------------------------------------------
@@ -198,7 +233,7 @@ def _operaciones(s: Session, periodo_id: str, tipo: str):
         select(Operacion.id, Operacion.linea, Operacion.texto, Operacion.decision, Operacion.nota)
         .join(Archivo, Archivo.id == Operacion.archivo_id)
         .where(Archivo.periodo_id == periodo_id, Operacion.tipo == tipo)
-        .order_by(Operacion.linea)
+        .order_by(Operacion.archivo_id, Operacion.linea)
     ).all()
 
 
@@ -242,7 +277,7 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
         vistas[clave] += 1
         if vistas[clave] == 2:
             problemas.append(Problema("aviso", "nro_comprobante", "El comprobante está repetido en el archivo."))
-        anotar("RP", linea, r["documento"], problemas)
+        anotar("R" if r["tipo_operacion"] == planilla.RETENCION else "P", linea, r["documento"], problemas)
         ev.operaciones.append((linea, r))
 
     # Notas de crédito: se buscan contra los comprobantes de todos los períodos cargados.
@@ -333,6 +368,16 @@ def periodo_anterior(periodo_id: str) -> str:
     return f"{anio - 1}-12" if mes == 1 else f"{anio}-{mes - 1:02d}"
 
 
+def _archivos(archivos) -> dict:
+    """Por cuadro: «P», «R» y «NC». Un TXT con las dos cosas («RP») ocupa los dos primeros."""
+    vistos = {a.tipo: {"nombre": a.nombre, "cargado": a.cargado} for a in archivos}
+    if "RP" in vistos:
+        junto = vistos.pop("RP")
+        vistos.setdefault("P", junto)
+        vistos.setdefault("R", junto)
+    return vistos
+
+
 def resumen(s: Session, periodo_id: str) -> dict:
     ev = evaluar(s, periodo_id)
     contribuyentes = contribuyentes_de(s, ev.documentos).values()
@@ -343,7 +388,9 @@ def resumen(s: Session, periodo_id: str) -> dict:
         total_anterior = str(totales(evaluar(s, anterior))["estimado"])
     return {
         "id": periodo_id,
-        "archivos": {a.tipo: {"nombre": a.nombre, "cargado": a.cargado} for a in archivos},
+        "archivos": _archivos(archivos),
+        "percepciones": sum(r["tipo_operacion"] == planilla.PERCEPCION for _, r in ev.operaciones),
+        "retenciones": sum(r["tipo_operacion"] == planilla.RETENCION for _, r in ev.operaciones),
         "operaciones": len(ev.operaciones),
         "notas": len(ev.notas),
         "notas_por_estado": Counter(n.estado for n in ev.notas),

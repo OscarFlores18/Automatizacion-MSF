@@ -17,7 +17,7 @@ type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
 @Component({
   imports: [Alerta, Ayuda, CargaArchivo, ConfirmModal, CuitPipe, CurrencyPipe, Encabezado, FormsModule, Paginador, RouterLink],
   template: `
-    <app-encabezado [titulo]="nombre(id())" bajada="Cargá los TXT del mes, revisá lo que falta y generá los archivos para e-ARCIBA.">
+    <app-encabezado [titulo]="nombre(id())" bajada="Cargá los archivos del mes, revisá lo que falta y generá los archivos para e-ARCIBA.">
       <a class="mf-btn mf-btn-suave" routerLink="/">← Períodos</a>
     </app-encabezado>
 
@@ -26,16 +26,18 @@ type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
     }
 
     @if (resumen(); as r) {
-      <div class="fx-grilla" data-tour="cargar">
+      <div class="fx-grilla fx-tres" data-tour="cargar">
         @for (a of archivos; track a.tipo) {
           <app-carga-archivo
             [titulo]="a.titulo"
             [bajada]="a.bajada"
             [ayuda]="a.ayuda"
             [largo]="a.largo"
+            [excel]="a.tipo !== 'NC'"
+            [plantilla]="a.tipo !== 'NC' ? '/api/plantillas/' + a.tipo : undefined"
             [nombre]="r.archivos[a.tipo]?.nombre"
             [cargado]="r.archivos[a.tipo]?.cargado"
-            [lineas]="a.tipo === 'RP' ? r.operaciones : r.notas"
+            [lineas]="a.tipo === 'P' ? r.percepciones : a.tipo === 'R' ? r.retenciones : r.notas"
             [ocupado]="ocupado()"
             [subiendo]="subiendo() === a.tipo"
             (archivo)="recibir(a.tipo, $event)"
@@ -198,16 +200,16 @@ type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
           <section class="mf-panel" id="problemas" aria-labelledby="t-problemas">
             <div class="mf-panel-titulo">
               <h2 id="t-problemas">Errores y avisos</h2>
-              <span class="mf-sub">Los datos del contribuyente se completan en la página. Lo demás se corrige en el TXT y se vuelve a cargar.</span>
+              <span class="mf-sub">Los datos del contribuyente se completan en la página. Lo demás se corrige en el archivo y se vuelve a cargar.</span>
             </div>
             <div class="mf-scroll">
               <table class="mf-tabla">
-                <thead><tr><th>Nivel</th><th>Archivo</th><th class="num">Línea</th><th>CUIT</th><th>Problema</th></tr></thead>
+                <thead><tr><th>Nivel</th><th>Archivo</th><th class="num">Línea o fila</th><th>CUIT</th><th>Problema</th></tr></thead>
                 <tbody>
                   @for (p of problemas().filas; track $index) {
                     <tr>
                       <td><span class="mf-badge" [class]="p.nivel === 'error' ? 'mf-badge-error' : 'mf-badge-aviso'">{{ p.nivel === 'error' ? 'Error' : 'Aviso' }}</span></td>
-                      <td>{{ p.archivo === 'RP' ? 'Percepciones y retenciones' : 'Notas de crédito' }}</td>
+                      <td>{{ nombres[p.archivo] }}</td>
                       <td class="num">{{ p.linea }}</td>
                       <td class="mono">{{ p.documento | cuit }}</td>
                       <td class="ar-detalle w-full">{{ p.mensaje }}</td>
@@ -242,10 +244,19 @@ export class PeriodoDetalle {
 
   archivos: { tipo: TipoArchivo; titulo: string; bajada: string; ayuda: string; largo: number }[] = [
     {
-      tipo: 'RP',
-      titulo: 'Percepciones y retenciones',
-      bajada: 'Las operaciones del mes.',
-      ayuda: 'El TXT con el diseño de registro de retenciones y percepciones de e-ARCIBA. El libro mayor todavía no se puede cargar directo.',
+      tipo: 'P',
+      titulo: 'Percepciones',
+      bajada: 'Las percepciones del mes.',
+      ayuda:
+        'El Excel de percepciones: una fila por operación, con los títulos de las columnas en la primera fila (bajá la plantilla para verlos). También sirve el TXT de AGIP: se toman solo sus percepciones.',
+      largo: 226,
+    },
+    {
+      tipo: 'R',
+      titulo: 'Retenciones',
+      bajada: 'Las retenciones del mes.',
+      ayuda:
+        'El Excel de retenciones: una fila por operación, con los títulos de las columnas en la primera fila (bajá la plantilla para verlos). También sirve el TXT de AGIP: se toman solo sus retenciones.',
       largo: 226,
     },
     {
@@ -256,6 +267,7 @@ export class PeriodoDetalle {
       largo: 119,
     },
   ];
+  nombres: Record<TipoArchivo, string> = { P: 'Percepciones', R: 'Retenciones', NC: 'Notas de crédito' };
   estados = { encontrada: 'Encontrada', con_diferencias: 'Con diferencias', no_encontrada: 'No encontrada' };
   nombre = nombrePeriodo;
 
@@ -326,7 +338,7 @@ export class PeriodoDetalle {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  /** El cuadro ya controló que sea un .txt con contenido. Si pisa NC decididas, confirma antes. */
+  /** El cuadro ya controló la extensión y que tenga contenido. Si pisa NC decididas, confirma antes. */
   recibir(tipo: TipoArchivo, archivo: File) {
     if (tipo === 'NC' && this.resumen()?.archivos.NC) {
       this.pendiente = { tipo, archivo };
@@ -346,13 +358,16 @@ export class PeriodoDetalle {
     this.subiendo.set(tipo);
     try {
       await this.hacer(async () => {
-        const { lineas } = await this.api.put<{ lineas: number }>(`periodos/${this.id()}/archivos/${tipo}`, archivo, { nombre: archivo.name });
+        const ruta = `periodos/${this.id()}/archivos/${tipo}`;
+        const { lineas, ignoradas } = await this.api.put<{ lineas: number; ignoradas: number }>(ruta, archivo, { nombre: archivo.name });
         await this.refrescar();
         void this.api.contarIncompletos();
-        this.toast.ok(
-          tipo === 'RP' ? 'Percepciones y retenciones cargadas' : 'Notas de crédito cargadas',
-          `${archivo.name}: ${lineas} ${lineas === 1 ? 'línea' : 'líneas'}.`,
-        );
+        const unidad = /\.xlsx$/i.test(archivo.name) ? (lineas === 1 ? 'fila' : 'filas') : lineas === 1 ? 'línea' : 'líneas';
+        this.toast.ok(`${this.nombres[tipo]} cargadas`, `${archivo.name}: ${lineas} ${unidad}.`);
+        if (ignoradas) {
+          const otras = tipo === 'P' ? 'retenciones' : 'percepciones';
+          this.toast.aviso(`El TXT también trae ${otras}`, `Se dejaron de lado ${ignoradas}. Cargá el mismo TXT en el cuadro de ${otras}.`);
+        }
       });
     } finally {
       this.subiendo.set(null);

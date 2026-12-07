@@ -1049,6 +1049,13 @@ input[type='checkbox'] {
   }
 }
 
+@media (min-width: 1200px) {
+  /* Tres cuadros (percepciones, retenciones y NC) en una sola fila. */
+  .fx-grilla.fx-tres {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .fx-vacio {
   display: flex;
   flex-direction: column;

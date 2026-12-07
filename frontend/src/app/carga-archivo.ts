@@ -4,7 +4,7 @@ import { Ayuda } from './ayuda';
 import { ToastService } from './toast';
 
 /**
- * Cuadro para cargar un TXT, igual al de ModuloNuevo: vacío es una zona grande para
+ * Cuadro para cargar un TXT (o un Excel, si `excel`), igual al de ModuloNuevo: vacío es una zona grande para
  * soltar o elegir; con un archivo cargado, el archivo queda adentro y se puede
  * soltar otro encima para reemplazarlo.
  */
@@ -34,7 +34,7 @@ import { ToastService } from './toast';
       } @else if (nombre()) {
         <div class="zona mf-zona con-archivo" [class.encima]="encima()" [class.ocupada]="ocupado()" (dragover)="sobre($event)" (dragleave)="salir($event)" (drop)="soltar($event)">
           <div class="archivo">
-            <span class="tipo" aria-hidden="true">TXT</span>
+            <span class="tipo" aria-hidden="true">{{ extension(nombre()) }}</span>
             <span class="min-w-0 flex-1 text-left">
               <strong class="block truncate" [title]="nombre()">{{ nombre() }}</strong>
               <span class="mf-tenue block truncate text-sm">{{ lineas() }} {{ lineas() === 1 ? 'línea' : 'líneas' }} · cargado el {{ cargado() | date: 'dd/MM/yyyy HH:mm' }}</span>
@@ -43,7 +43,7 @@ import { ToastService } from './toast';
           </div>
           <div class="pie">
             <span class="mf-tenue text-sm">Para reemplazarlo, arrastrá otro acá o</span>
-            <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="ocupado()" (click)="entrada.click()">Elegir otro TXT</button>
+            <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="ocupado()" (click)="entrada.click()">Elegir otro {{ excel() ? 'archivo' : 'TXT' }}</button>
           </div>
         </div>
       } @else {
@@ -51,7 +51,7 @@ import { ToastService } from './toast';
           class="zona mf-zona cursor-pointer"
           role="button"
           tabindex="0"
-          [attr.aria-label]="'Cargar el TXT de ' + titulo()"
+          [attr.aria-label]="'Cargar el archivo de ' + titulo()"
           [attr.aria-disabled]="ocupado()"
           [class.encima]="encima()"
           [class.ocupada]="ocupado()"
@@ -63,12 +63,19 @@ import { ToastService } from './toast';
           (drop)="soltar($event)"
         >
           <svg class="mf-zona-icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></svg>
-          <strong class="mf-zona-titulo">Arrastrá el TXT acá</strong>
+          <strong class="mf-zona-titulo">Arrastrá {{ excel() ? 'el Excel' : 'el TXT' }} acá</strong>
           <span class="mf-zona-sub">o hacé clic para elegirlo</span>
-          <span class="mf-zona-nota">Solo .txt en formato AGIP · {{ largo() }} caracteres por línea</span>
+          @if (excel()) {
+            <span class="mf-zona-nota">Excel (.xlsx) o TXT en formato AGIP</span>
+          } @else {
+            <span class="mf-zona-nota">Solo .txt en formato AGIP · {{ largo() }} caracteres por línea</span>
+          }
         </div>
       }
-      <input #entrada type="file" accept=".txt,text/plain" hidden [disabled]="ocupado()" (change)="elegir($event)" />
+      @if (plantilla()) {
+        <p class="mf-ayuda m-0 mt-2">¿No sabés qué columnas lleva? <a [href]="plantilla()">Bajá la plantilla</a>.</p>
+      }
+      <input #entrada type="file" [attr.accept]="excel() ? '.xlsx,.txt' : '.txt,text/plain'" hidden [disabled]="ocupado()" (change)="elegir($event)" />
     </div>
   `,
 })
@@ -78,6 +85,10 @@ export class CargaArchivo {
   readonly bajada = input.required<string>();
   readonly ayuda = input.required<string>();
   readonly largo = input.required<number>();
+  /** Acepta también Excel (.xlsx). */
+  readonly excel = input(false);
+  /** Enlace a un Excel vacío con las columnas, si hay. */
+  readonly plantilla = input<string>();
   /** El archivo ya cargado, si hay. */
   readonly nombre = input<string>();
   readonly cargado = input<string>();
@@ -108,7 +119,7 @@ export class CargaArchivo {
     const archivos = Array.from(evento.dataTransfer?.files ?? []);
     if (this.ocupado() || !archivos.length) return;
     if (archivos.length > 1) {
-      this.toast.aviso('Soltá un solo archivo', 'Cada cuadro lleva un TXT: uno de percepciones/retenciones y otro de notas de crédito.');
+      this.toast.aviso('Soltá un solo archivo', 'Cada cuadro lleva un archivo: percepciones, retenciones y notas de crédito van por separado.');
       return;
     }
     this.recibir(archivos[0]);
@@ -121,9 +132,18 @@ export class CargaArchivo {
     if (archivo) this.recibir(archivo);
   }
 
+  protected extension(nombre: string | undefined): string {
+    return /\.xlsx$/i.test(nombre ?? '') ? 'XLSX' : 'TXT';
+  }
+
   private recibir(archivo: File): void {
-    if (!/\.txt$/i.test(archivo.name)) {
-      this.toast.error('Esto no es un TXT', `«${archivo.name}»: el archivo tiene que ser .txt en formato AGIP.`);
+    if (this.excel() && /\.xls$/i.test(archivo.name)) {
+      this.toast.error('Excel viejo (.xls)', `«${archivo.name}»: abrilo en Excel y guardalo como .xlsx.`);
+    } else if (!(this.excel() ? /\.(txt|xlsx)$/i : /\.txt$/i).test(archivo.name)) {
+      this.toast.error(
+        this.excel() ? 'Esto no es un Excel ni un TXT' : 'Esto no es un TXT',
+        `«${archivo.name}»: el archivo tiene que ser ${this.excel() ? '.xlsx o ' : ''}.txt en formato AGIP.`,
+      );
     } else if (!archivo.size) {
       this.toast.error('El archivo está vacío', `«${archivo.name}» no tiene contenido.`);
     } else {

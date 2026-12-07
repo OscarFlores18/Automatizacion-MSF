@@ -21,6 +21,7 @@ AZUL = PatternFill("solid", fgColor="1B2F57")
 FILAS_POR_HOJA = 1_000_000  # el tope de Excel es 1.048.576
 IMPORTES = {"monto_comprobante", "otros_conceptos", "iva", "monto_sujeto", "alicuota",
             "practicada", "total", "monto_nc", "a_deducir"}
+ARCHIVOS = {"P": "Percepciones", "R": "Retenciones", "NC": "Notas de crédito"}
 SITUACIONES = {"1": "Local", "2": "Convenio Multilateral", "4": "No inscripto", "5": "Reg. Simplificado"}
 
 
@@ -115,7 +116,7 @@ def armar_excel(periodo_id: str, ev: Evaluacion, contribuyentes: dict[str, Contr
     ))
 
     _hoja(libro, "Errores y avisos", ["Nivel", "Archivo", "Línea", "Documento", "Campo", "Mensaje"], (
-        ([p["nivel"].capitalize(), p["archivo"], p["linea"], p["documento"], _titulo(p["campo"]), p["mensaje"]], None)
+        ([p["nivel"].capitalize(), ARCHIVOS.get(p["archivo"], p["archivo"]), p["linea"], p["documento"], _titulo(p["campo"]), p["mensaje"]], None)
         for p in ev.problemas
     ))
     salida = BytesIO()

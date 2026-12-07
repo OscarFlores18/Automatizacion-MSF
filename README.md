@@ -1,6 +1,6 @@
 # ARCIBA · Materiales San Fernando
 
-Página web local que revisa los TXT de percepciones, retenciones y notas de crédito,
+Página web local que revisa las percepciones, retenciones y notas de crédito del mes,
 corrige la identificación de los contribuyentes y genera los archivos para e-ARCIBA (AGIP).
 
 ## Levantarla
@@ -28,13 +28,36 @@ para entrar a e-ARCIBA. La clave queda en el Administrador de credenciales de Wi
 
 ## Uso
 
-1. Crear el período y cargar los TXT **en formato AGIP** (226 caracteres por línea para
-   percepciones/retenciones, 119 para notas de crédito). En `ejemplos/` hay dos inventados.
+1. Crear el período y cargar los archivos, cada uno en su cuadro:
+   - **Percepciones** y **Retenciones**: un Excel (.xlsx) cada una. También sirve el TXT de AGIP
+     (226 caracteres por línea): de cada cuadro se toma solo lo suyo.
+   - **Notas de crédito**: el TXT en formato AGIP (119 caracteres por línea).
+
+   En `ejemplos/` hay dos TXT inventados.
 2. Completar los contribuyentes que falten.
 3. Decidir qué hacer con las notas de crédito no encontradas.
 4. Descargar el Excel de revisión y generar los TXT.
 
 Para que una NC encuentre su comprobante de un mes anterior, ese mes tiene que estar cargado.
+
+## Excel de percepciones y retenciones
+
+- Una fila por operación. Las columnas se reconocen por el **título**, no por el orden; el título
+  puede estar en alguna de las primeras 10 filas. Cada cuadro tiene un enlace para bajar la
+  plantilla con todas las columnas (las obligatorias, en negrita).
+- Sirven los títulos de la hoja «Movimientos» del Excel de revisión y sinónimos comunes
+  (CUIT, Razón social, Base imponible, Importe retenido, Condición IVA…). Están en
+  `backend/app/planilla.py`.
+- Obligatorias: Norma, Fecha, Tipo comprobante, Nro comprobante, Monto comprobante, Documento,
+  Situacion iva, Razon social, Alicuota y Practicada.
+- Si faltan, se completan así: tipo de documento 3 (CUIT), fecha del comprobante = fecha,
+  IVA y otros conceptos en 0, monto sujeto = comprobante − IVA − otros, total = practicada.
+  Situación e inscripción IB pueden venir vacías: se completan en **Contribuyentes**.
+- Fechas como fecha de Excel o texto `dd/mm/aaaa`; importes como número o texto (`1.234,56`);
+  CUIT con o sin guiones.
+- Si una fila no se puede leer, se rechaza el Excel entero y se dice qué filas están mal.
+  Un Excel de percepciones con filas de retenciones (o al revés) también se rechaza.
+- Excel viejo (.xls): hay que guardarlo como .xlsx.
 
 ## Reglas
 
@@ -59,6 +82,8 @@ Diseños de AGIP implementados (vigentes desde enero de 2022):
 
 ## Falta
 
+- Probar la carga con un Excel real de percepciones y otro de retenciones y ajustar los títulos
+  si usan otros nombres.
 - Leer el TXT del libro mayor: se necesita un archivo real para conocer su formato.
 - Compensar notas de crédito que se anulan entre sí: falta la regla contable.
 - Confirmar la cuenta del importe a pagar.

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import arciba, cuenta, servicio
+from . import arciba, cuenta, planilla, servicio
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
 from .excel import armar_excel
 
@@ -124,15 +124,22 @@ def periodo(periodo_id: str, s: BD):
 
 
 @app.put("/api/periodos/{periodo_id}/archivos/{tipo}")
-async def subir(periodo_id: str, tipo: Literal["RP", "NC"], nombre: str, request: Request):
-    """El cuerpo del pedido es el archivo tal cual."""
+async def subir(periodo_id: str, tipo: Literal["P", "R", "RP", "NC"], nombre: str, request: Request):
+    """El cuerpo del pedido es el archivo tal cual: Excel o TXT para «P» y «R», TXT para el resto."""
     contenido = await request.body()
 
-    def guardar() -> int:
+    def guardar() -> dict:
         with Sesion() as s:
             return servicio.cargar_archivo(s, periodo_id, tipo, nombre, contenido)
 
-    return {"lineas": await run_in_threadpool(guardar)}
+    return await run_in_threadpool(guardar)
+
+
+@app.get("/api/plantillas/{tipo}")
+def plantilla(tipo: Literal["P", "R"]):
+    nombre = f"Plantilla_{planilla.NOMBRES[planilla.OPERACIONES[tipo]]}.xlsx"
+    return Response(planilla.plantilla(planilla.OPERACIONES[tipo]), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 @app.get("/api/periodos/{periodo_id}/problemas")

@@ -2,12 +2,15 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
-export type TipoArchivo = 'RP' | 'NC';
+/** Percepciones, retenciones y notas de crédito: un cuadro de carga cada una. */
+export type TipoArchivo = 'P' | 'R' | 'NC';
 
 export interface Resumen {
   id: string;
   archivos: Partial<Record<TipoArchivo, { nombre: string; cargado: string }>>;
   operaciones: number;
+  percepciones: number;
+  retenciones: number;
   notas: number;
   notas_por_estado: Record<string, number>;
   notas_pendientes: number;
