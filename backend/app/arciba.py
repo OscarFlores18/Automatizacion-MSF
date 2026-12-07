@@ -180,6 +180,26 @@ def cuit_valido(cuit: str) -> bool:
 # --- Identificación del contribuyente ------------------------------------------------------
 
 
+PREFIJO_CONVENIO = "900"
+
+
+def solo_digitos(texto: str | None) -> str:
+    return re.sub(r"[\s\-./]", "", texto or "")
+
+
+def es_numero_convenio(inscripcion: str | None) -> bool:
+    """Un número de inscripción que empieza con 900 es siempre de Convenio Multilateral."""
+    digitos = solo_digitos(inscripcion).lstrip("0")
+    return digitos.isdigit() and digitos.startswith(PREFIJO_CONVENIO)
+
+
+def situacion_real(situacion: str | None, inscripcion: str | None) -> str | None:
+    """La situación, corregida a Convenio si el número lo delata."""
+    if situacion == LOCAL and es_numero_convenio(inscripcion):
+        return CONVENIO
+    return situacion
+
+
 def inscripcion_para(situacion: str | None, documento: str, inscripcion: str | None) -> str | None:
     """Los 11 caracteres de «Nro Inscripción IB», o None si falta el dato.
 
@@ -187,13 +207,17 @@ def inscripcion_para(situacion: str | None, documento: str, inscripcion: str | N
     - No inscripto: once ceros.
     - Local: 8 dígitos + 2 verificadores, con un cero adelante. El algoritmo de
       esos verificadores no está publicado en el diseño: solo se controla la forma.
+      Si en AGIP figura como RS (Régimen Simplificado, que desde 2020 se informa
+      como local), el número es su propio CUIT.
     """
     if situacion in (CONVENIO, REG_SIMPLIFICADO):
         return documento if cuit_valido(documento) else None
     if situacion == NO_INSCRIPTO:
         return "0" * 11
     if situacion == LOCAL:
-        digitos = re.sub(r"[\s\-./]", "", inscripcion or "")
+        digitos = solo_digitos(inscripcion)
+        if digitos == documento and cuit_valido(documento):
+            return documento
         if re.fullmatch(r"0?[0-9]{10}", digitos) and int(digitos):
             return digitos.zfill(11)
     return None

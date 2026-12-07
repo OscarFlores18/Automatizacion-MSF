@@ -158,7 +158,7 @@ def _registrar_contribuyentes(s: Session, registros: list[Registro]) -> None:
         c.razon_social = suyos[-1]["razon_social"].strip() or c.razon_social or ""
         if c.verificado:
             continue
-        situaciones = {r["situacion_ib"] for r in suyos}
+        situaciones = {arciba.situacion_real(r["situacion_ib"], r["inscripcion_ib"]) for r in suyos}
         situacion = situaciones.pop() if len(situaciones) == 1 else None
         if situacion not in (arciba.LOCAL, arciba.CONVENIO, arciba.NO_INSCRIPTO, arciba.REG_SIMPLIFICADO):
             situacion = None  # código raro o contradictorio: lo define una persona
@@ -177,10 +177,11 @@ def verificar_contribuyente(s: Session, documento: str, situacion: str, inscripc
         c = s.get(Contribuyente, documento)
         if not c:
             raise NoExiste("Ese contribuyente no existe.")
+        situacion = arciba.situacion_real(situacion, inscripcion)
         numero = arciba.inscripcion_para(situacion, documento, inscripcion)
         if numero is None:
             raise ErrorDeUso(
-                "El número de inscripción local lleva 10 dígitos."
+                "El número de inscripción local lleva 10 dígitos (o el CUIT, si en AGIP figura como RS)."
                 if situacion == arciba.LOCAL
                 else "El CUIT no es válido, así que no se puede usar como inscripción."
             )

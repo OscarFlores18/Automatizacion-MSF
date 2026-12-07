@@ -4,10 +4,11 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Alerta } from './alerta';
 import { Api, Resumen, explicar, nombrePeriodo, nombresMeses } from './api';
+import { CuentaAgip } from './cuenta';
 import { Encabezado } from './encabezado';
 
 @Component({
-  imports: [Alerta, CurrencyPipe, Encabezado, FormsModule, RouterLink],
+  imports: [Alerta, CuentaAgip, CurrencyPipe, Encabezado, FormsModule, RouterLink],
   template: `
     <app-encabezado titulo="Períodos" bajada="Cada mes que se presenta en e-ARCIBA: cómo viene y qué le falta." />
 
@@ -61,7 +62,7 @@ import { Encabezado } from './encabezado';
         }
       </section>
 
-      <aside>
+      <aside class="flex flex-col gap-4">
         <form class="mf-panel flex flex-col gap-3" aria-labelledby="t-nuevo" data-tour="nuevo-periodo" (ngSubmit)="crear()">
           <div>
             <h2 id="t-nuevo" class="m-0 text-lg font-bold">Nuevo período</h2>
@@ -81,6 +82,7 @@ import { Encabezado } from './encabezado';
           </div>
           <button class="mf-btn w-full">+ Crear período</button>
         </form>
+        <app-cuenta-agip />
       </aside>
     </div>
   `,

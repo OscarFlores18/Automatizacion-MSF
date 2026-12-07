@@ -56,6 +56,11 @@ export interface Contribuyente {
   verificado: string | null;
 }
 
+export interface EstadoCuenta {
+  cuit: string | null;
+  tiene_clave: boolean;
+}
+
 export interface Salida {
   carpeta: string;
   archivos: string[];
@@ -74,6 +79,16 @@ export class Api {
   private http = inject(HttpClient);
   /** Contribuyentes con datos faltantes: el número de la pestaña. */
   readonly incompletos = signal(0);
+  /** La cuenta de AGIP para el bot: null mientras no se sabe. */
+  readonly cuenta = signal<EstadoCuenta | null>(null);
+
+  async verCuenta(): Promise<void> {
+    try {
+      this.cuenta.set(await this.get<EstadoCuenta>('cuenta'));
+    } catch {
+      /* el error ya lo muestra la pantalla que la necesite */
+    }
+  }
 
   async contarIncompletos(): Promise<void> {
     try {
@@ -92,6 +107,9 @@ export class Api {
   put<T>(ruta: string, cuerpo: unknown, params: Record<string, string> = {}): Promise<T> {
     return firstValueFrom(this.http.put<T>(`/api/${ruta}`, cuerpo, { params }));
   }
+  delete<T>(ruta: string): Promise<T> {
+    return firstValueFrom(this.http.delete<T>(`/api/${ruta}`));
+  }
 }
 
 /** Mensaje para mostrar, con el detalle por línea si lo hay. */
@@ -99,10 +117,10 @@ export function explicar(error: unknown): string[] {
   if (error instanceof HttpErrorResponse) {
     const cuerpo = error.error;
     if (typeof cuerpo?.detail === 'string') return [cuerpo.detail, ...(cuerpo.detalles ?? [])];
-    if (error.status === 0 || error.status >= 502) return ['No responde el backend. Fijate que iniciar.ps1 siga abierto.'];
+    if (error.status === 0 || error.status >= 502) return ['No responde el backend. Fijate que siga abierto (backend\levantar.ps1).'];
   }
   console.error(error);
-  return ['Algo falló. Probá de nuevo y, si sigue, mirá la ventana de iniciar.ps1.'];
+  return ['Algo falló. Probá de nuevo y, si sigue, mirá la ventana del backend.'];
 }
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];

@@ -30,6 +30,12 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     },
     { objetivo: 'nuevo-periodo', titulo: 'Crear un período', texto: 'Elegí el mes y el año. Viene puesto el último mes cerrado, que es el que se suele presentar.' },
     {
+      objetivo: 'cuenta-agip',
+      titulo: 'Cuenta de AGIP',
+      texto: 'No es para entrar a esta página: es el CUIT y la clave fiscal con los que el bot entra a e-ARCIBA por vos.',
+      puntos: ['La clave queda en el Administrador de credenciales de Windows, no en la base.', 'La página no la vuelve a mostrar: para cambiarla, tocá «Cambiar».'],
+    },
+    {
       objetivo: 'lista-periodos',
       titulo: 'Tus períodos',
       texto: 'Tocá una fila para abrirla. La última columna dice qué le falta para poder generar los TXT.',
@@ -58,7 +64,12 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
       objetivo: 'lista-contribuyentes',
       titulo: 'Verificar un CUIT',
       texto: 'Consultalo en AGIP, tocá «Verificar» y cargá la situación. Se usa en todos los períodos.',
-      puntos: ['Local: los 10 dígitos de la inscripción.', 'Convenio Multilateral: la app pone el CUIT.', 'No inscripto: la app pone ceros.'],
+      puntos: [
+        'Local: los 10 dígitos de la inscripción.',
+        'Local que en AGIP figura como RS: elegí «Local (figura RS en AGIP)» y va el CUIT.',
+        'Convenio Multilateral: la app pone el CUIT. Si el número empieza con 900, es convenio.',
+        'No inscripto: la app pone ceros.',
+      ],
     },
   ],
 };

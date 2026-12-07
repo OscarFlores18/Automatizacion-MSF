@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import arciba, servicio
+from . import arciba, cuenta, servicio
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
 from .excel import armar_excel
 
@@ -69,6 +69,34 @@ def paginar(filas: list, pagina: int) -> dict:
 @app.get("/api/salud")
 def salud():
     return {"ok": True}
+
+
+# --- Cuenta de AGIP (para el bot) -------------------------------------------------------
+
+
+class DatosCuenta(BaseModel):
+    cuit: str = Field(max_length=20)
+    clave: str = Field(max_length=200)
+
+
+@app.exception_handler(cuenta.CuentaInvalida)
+async def cuenta_invalida(_, e: cuenta.CuentaInvalida):
+    return JSONResponse({"detail": str(e)}, status_code=409)
+
+
+@app.get("/api/cuenta")
+def ver_cuenta():
+    return cuenta.estado()
+
+
+@app.put("/api/cuenta")
+def guardar_cuenta(datos: DatosCuenta):
+    return cuenta.guardar(datos.cuit, datos.clave)
+
+
+@app.delete("/api/cuenta")
+def borrar_cuenta():
+    return cuenta.borrar()
 
 
 # --- Períodos ------------------------------------------------------------------------

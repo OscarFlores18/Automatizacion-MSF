@@ -66,7 +66,7 @@ import { ToastService } from './toast';
                   </td>
                 } @else {
                   <td>
-                    @if (c.situacion) { {{ c.situacion }} · {{ nombreSituacion(c.situacion) }} }
+                    @if (c.situacion) { {{ c.situacion }} · {{ nombreSituacion(esRS(c) ? 'RS' : c.situacion) }} }
                     @else { <span class="mf-badge mf-badge-error">Falta</span> }
                   </td>
                   <td>
@@ -107,6 +107,8 @@ export class Contribuyentes {
   private toast = inject(ToastService);
   situaciones = [
     { codigo: '1', nombre: 'Local' },
+    // No es un código de AGIP: es un local que en AGIP figura como RS. Se guarda como 1 con su CUIT.
+    { codigo: 'RS', nombre: 'Local (figura RS en AGIP)' },
     { codigo: '2', nombre: 'Convenio Multilateral' },
     { codigo: '4', nombre: 'No inscripto' },
   ];
@@ -146,25 +148,35 @@ export class Contribuyentes {
     }
   }
 
+  /** Local cuyo número es su propio CUIT: en AGIP figura como RS. */
+  esRS(c: Contribuyente) {
+    return c.situacion === '1' && c.inscripcion === c.documento;
+  }
+
   editar(c: Contribuyente) {
-    this.situacion = c.situacion && c.situacion !== '5' ? c.situacion : '1';
-    this.inscripcion = c.situacion === '1' ? (c.inscripcion ?? '') : '';
+    this.situacion = this.esRS(c) ? 'RS' : c.situacion && c.situacion !== '5' ? c.situacion : '1';
+    this.inscripcion = this.situacion === '1' ? (c.inscripcion ?? '') : '';
     this.error.set([]);
     this.editando.set(c.documento);
   }
 
   async guardar(c: Contribuyente) {
     try {
+      const rs = this.situacion === 'RS';
       const guardado = await this.api.put<Contribuyente>(`contribuyentes/${c.documento}`, {
-        situacion: this.situacion,
-        inscripcion: this.inscripcion || null,
+        situacion: rs ? '1' : this.situacion,
+        inscripcion: rs ? c.documento : this.inscripcion || null,
       });
       // Se actualiza la fila sin recargar, para no perder el lugar en la lista.
       this.datos.update((d) => ({ ...d, filas: d.filas.map((x) => (x.documento === c.documento ? guardado : x)) }));
       this.editando.set(null);
       this.error.set([]);
       void this.api.contarIncompletos();
-      this.toast.ok('Contribuyente guardado', c.razon_social);
+      if (this.situacion === '1' && guardado.situacion === '2') {
+        this.toast.ok('Guardado como Convenio Multilateral', 'El número empieza con 900: se usa el CUIT.');
+      } else {
+        this.toast.ok('Contribuyente guardado', c.razon_social);
+      }
     } catch (e) {
       this.error.set(explicar(e));
     }

@@ -5,8 +5,40 @@ import tempfile
 os.environ["ARCIBA_DATOS"] = tempfile.mkdtemp(prefix="arciba-pruebas-")
 os.environ.pop("ARCIBA_DB", None)
 
+import keyring
 import pytest
 from fastapi.testclient import TestClient
+from keyring.backend import KeyringBackend
+from keyring.errors import PasswordDeleteError
+
+
+class LlaveroDePrueba(KeyringBackend):
+    """En memoria: las pruebas nunca tocan el Administrador de credenciales de Windows."""
+
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.claves: dict[tuple[str, str], str] = {}
+
+    def get_password(self, servicio, usuario):
+        return self.claves.get((servicio, usuario))
+
+    def set_password(self, servicio, usuario, clave):
+        self.claves[(servicio, usuario)] = clave
+
+    def delete_password(self, servicio, usuario):
+        if self.claves.pop((servicio, usuario), None) is None:
+            raise PasswordDeleteError(usuario)
+
+
+@pytest.fixture(autouse=True)
+def llavero():
+    anterior = keyring.get_keyring()
+    prueba = LlaveroDePrueba()
+    keyring.set_keyring(prueba)
+    yield prueba
+    keyring.set_keyring(anterior)
 
 
 @pytest.fixture

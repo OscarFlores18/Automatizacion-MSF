@@ -5,14 +5,26 @@ corrige la identificación de los contribuyentes y genera los archivos para e-AR
 
 ## Levantarla
 
-Hace falta Python (probado con 3.15) y Node. Desde esta carpeta:
+Hace falta Python (probado con 3.13) y Node. Se prenden por separado, cada uno en su terminal.
+
+Backend (la primera vez crea `.venv` e instala lo necesario; se reinicia solo al cambiar el código):
 
 ```powershell
-.\iniciar.ps1
+cd backend; .\levantar.ps1
 ```
 
-La primera vez instala lo necesario. Abre <http://localhost:4220>; se cierra con Ctrl+C.
-Solo se puede entrar desde esta PC. No tiene login.
+Frontend:
+
+```powershell
+cd frontend; ng serve
+```
+
+Abre <http://localhost:4220>; cada uno se cierra con Ctrl+C. `.\iniciar.ps1` sigue estando
+para prender las dos cosas juntas. Solo se puede entrar desde esta PC.
+
+No tiene login: en **Cuenta de AGIP** se cargan el CUIT y la clave fiscal que va a usar el bot
+para entrar a e-ARCIBA. La clave queda en el Administrador de credenciales de Windows
+(no en `backend/datos/`) y la página nunca la devuelve.
 
 ## Uso
 
@@ -29,8 +41,11 @@ Para que una NC encuentre su comprobante de un mes anterior, ese mes tiene que e
 | Situación IB | N.º de inscripción que se escribe |
 |---|---|
 | 1 Local | Los 10 dígitos, con un cero adelante |
+| 1 Local que en AGIP figura como RS | El CUIT |
 | 2 Convenio Multilateral | El CUIT |
 | 4 No inscripto | Once ceros |
+
+- Si el número de inscripción empieza con 900, es Convenio Multilateral aunque el TXT diga 1.
 
 - Lo que una persona verifica reemplaza siempre lo que diga el TXT.
 - Una NC se cruza solo si coinciden operación, tipo, letra y número de comprobante, CUIT, norma y fecha.

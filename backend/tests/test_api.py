@@ -117,6 +117,24 @@ def test_excel_no_interpreta_formulas(api):
     assert libro["Contribuyentes"]["B2"].data_type == "s"
 
 
+def test_local_rs_y_convenio_por_900(api):
+    url = crear(api)
+    subir(
+        api, url, "RP",
+        rp(documento=CUIT_LOCAL, situacion_ib="1", inscripcion_ib="09001234567"),  # dice local, es CM
+        rp(documento=CUIT_OTRO, situacion_ib="1", inscripcion_ib="0" * 11, nro_comprobante="6".zfill(16)),
+    )
+    contribuyentes = {c["documento"]: c for c in api.get("/api/contribuyentes").json()["filas"]}
+    assert (contribuyentes[CUIT_LOCAL]["situacion"], contribuyentes[CUIT_LOCAL]["inscripcion"]) == ("2", CUIT_LOCAL)
+
+    # Local que en AGIP figura como RS: va su CUIT.
+    r = api.put(f"/api/contribuyentes/{CUIT_OTRO}", json={"situacion": "1", "inscripcion": CUIT_OTRO})
+    assert (r.json()["situacion"], r.json()["inscripcion"]) == ("1", CUIT_OTRO)
+    # Cargado a mano como local con un número 900: queda como convenio.
+    r = api.put(f"/api/contribuyentes/{CUIT_OTRO}", json={"situacion": "1", "inscripcion": "900-123456-7"})
+    assert (r.json()["situacion"], r.json()["inscripcion"]) == ("2", CUIT_OTRO)
+
+
 def test_seguridad_local(api):
     assert api.get("/api/salud", headers={"origin": "https://otra.com"}).status_code == 403
     assert api.get("/api/salud", headers={"host": "otra.com"}).status_code == 400
