@@ -1535,3 +1535,17 @@ h2.mf-titulo-pantalla {
     animation-duration: 3s;
   }
 }
+
+/* Proceso en segundo plano: barra, registro en vivo e historial. */
+.pr-barra { height: 8px; overflow: hidden; border-radius: 999px; background: var(--color-panel-alt); }
+.pr-barra > span { display: block; height: 100%; border-radius: inherit; background: var(--color-acento); transition: width 0.4s ease; }
+.pr-registro { display: flex; flex-direction: column; gap: 2px; max-height: 13rem; margin: 0; padding: 8px 10px; overflow-y: auto; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel-alt); font-size: 0.8rem; line-height: 1.4; list-style: none; }
+.pr-registro time { margin-right: 6px; color: var(--color-tenue); font-variant-numeric: tabular-nums; }
+.pr-registro [data-nivel='ok'] { color: var(--color-ok-texto); }
+.pr-registro [data-nivel='aviso'] { color: var(--color-aviso-texto); }
+.pr-registro [data-nivel='error'] { color: var(--color-error-texto); font-weight: 600; }
+.pr-historial summary { cursor: pointer; font-size: 0.85rem; font-weight: 600; }
+.pr-historial ul { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.pr-historial li summary { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.pr-historial li .pr-registro { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .pr-barra > span { transition: none; } }

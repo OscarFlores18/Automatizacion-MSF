@@ -1,8 +1,10 @@
-import { CurrencyPipe } from '@angular/common';
-import { Component, effect, inject, input, signal } from '@angular/core';
+import { CurrencyPipe, DatePipe } from '@angular/common';
+import { Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
+import { Title } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Api, Nota, Pagina, Problema, Resumen, Salida, TipoArchivo, explicar, nombrePeriodo, paginaVacia } from './api';
+import { Api, EnEarciba, Nota, Pagina, Problema, Proceso, Resumen, Salida, TipoArchivo, explicar, nombrePeriodo, paginaVacia } from './api';
+import { ProcesoService } from './proceso.service';
 import { Alerta } from './alerta';
 import { Ayuda } from './ayuda';
 import { CargaArchivo } from './carga-archivo';
@@ -15,7 +17,7 @@ import { ToastService } from './toast';
 type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
 
 @Component({
-  imports: [Alerta, Ayuda, CargaArchivo, ConfirmModal, CuitPipe, CurrencyPipe, Encabezado, FormsModule, Paginador, RouterLink],
+  imports: [Alerta, Ayuda, CargaArchivo, ConfirmModal, CuitPipe, CurrencyPipe, DatePipe, Encabezado, FormsModule, Paginador, RouterLink],
   template: `
     <app-encabezado [titulo]="nombre(id())" bajada="Cargá los archivos del mes, revisá lo que falta y generá los archivos para e-ARCIBA.">
       <a class="mf-btn mf-btn-suave" routerLink="/">← Períodos</a>
@@ -94,28 +96,61 @@ type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
                   <span class="flex-1">Contribuyentes sin verificar en AGIP</span>
                   @if (r.contribuyentes_sin_verificar) { <a class="mf-btn mf-btn-suave mf-btn-chico" routerLink="/contribuyentes" [queryParams]="{ filtro: 'sin_verificar' }">Ver</a> }
                 </li>
+                <li>
+                  <span class="mf-badge" [class]="r.clientes_a_corregir ? 'mf-badge-aviso' : 'mf-badge-ok'">{{ r.clientes_a_corregir }}</span>
+                  <span class="flex-1">
+                    Clientes mal cargados en SAP
+                    <app-ayuda texto="CUIT cuya situación o número de inscripción viene mal desde SAP. Acá se corrigen solo para el TXT: los datos maestros no se tocan. Bajá el listado y mandáselo al sector que los carga en San Fernando." />
+                  </span>
+                  @if (r.clientes_a_corregir) {
+                    <a class="mf-btn mf-btn-suave mf-btn-chico" [href]="'/api/periodos/' + id() + '/clientes-a-corregir'" (click)="avisarListado()">Bajar listado</a>
+                  }
+                </li>
               </ul>
             </div>
           </section>
 
           <section class="mf-panel" aria-labelledby="t-generar" data-tour="generar">
             <div>
-              <h2 id="t-generar" class="m-0 text-lg font-bold">Generá los archivos</h2>
-              <p class="mf-sub m-0 mt-1">
-                {{ r.reemplazos }} {{ r.reemplazos === 1 ? 'identificación corregida' : 'identificaciones corregidas' }} respecto del TXT original.
-              </p>
+              <h2 id="t-generar" class="m-0 text-lg font-bold">Procesá el período</h2>
+              <p class="mf-sub m-0 mt-1">Revisa los archivos, completa los CUIT y, si no falta nada, genera el Excel y el TXT.</p>
             </div>
             <div class="fx-cuerpo gap-3">
-              @if (r.impedimento) { <app-alerta nivel="aviso" [mensajes]="[r.impedimento]" /> }
-              @else { <app-alerta nivel="ok" [mensajes]="['Todo listo para generar.']" /> }
+              @if (miProceso(); as p) {
+                @if (p.estado === 'corriendo') {
+                  <div class="pr-barra" role="progressbar" aria-label="Avance del proceso" [attr.aria-valuenow]="p.actual" aria-valuemin="0" [attr.aria-valuemax]="p.total">
+                    <span [style.width.%]="p.total ? (p.actual / p.total) * 100 : 4"></span>
+                  </div>
+                  <p class="m-0 text-sm" role="status"><strong>{{ p.paso || 'Empezando…' }}</strong> · paso {{ p.actual }} de {{ p.total }}</p>
+                } @else {
+                  <p class="m-0 flex flex-wrap items-center gap-2 text-sm">
+                    <span class="mf-badge" [class]="'mf-badge ' + claseEstado[p.estado]">{{ textoEstado[p.estado] }}</span>
+                    <span class="mf-tenue">{{ p.fin ?? p.inicio | date: 'dd/MM/yyyy HH:mm' }}</span>
+                  </p>
+                }
+                <ol class="pr-registro" aria-label="Registro del proceso" aria-live="polite">
+                  @for (l of ultimas(p); track $index) {
+                    <li [attr.data-nivel]="l.nivel"><time>{{ l.hora | date: 'HH:mm:ss' }}</time> {{ l.texto }}</li>
+                  }
+                </ol>
+              } @else if (r.impedimento) {
+                <app-alerta nivel="aviso" [mensajes]="[r.impedimento]" />
+              } @else {
+                <app-alerta nivel="ok" [mensajes]="['Todo listo: al procesar se generan el Excel y el TXT.']" />
+              }
+              @if (proceso.corriendo() && miProceso()?.estado !== 'corriendo') {
+                <p class="mf-ayuda m-0">Hay otro proceso corriendo ({{ nombre(proceso.actual()!.periodo) }}). Se procesa de a uno.</p>
+              }
               <div class="flex flex-wrap items-center gap-2">
-                <button type="button" class="mf-btn" [disabled]="ocupado() || !!r.impedimento" [attr.aria-busy]="generando()" (click)="generar()">
-                  @if (generando()) { <span class="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true"></span> }
-                  {{ generando() ? 'Generando…' : 'Generar TXT para AGIP' }}
-                </button>
+                @if (miProceso()?.estado === 'corriendo') {
+                  <button type="button" class="mf-btn mf-btn-peligro" [disabled]="miProceso()!.cancelar_pedido" (click)="cancelar()">
+                    {{ miProceso()!.cancelar_pedido ? 'Cancelando…' : 'Cancelar' }}
+                  </button>
+                } @else {
+                  <button type="button" class="mf-btn" [disabled]="ocupado() || proceso.corriendo() || vacio(r)" (click)="procesar()">Procesar</button>
+                }
                 <a class="mf-btn mf-btn-suave" [href]="'/api/periodos/' + id() + '/excel'" (click)="avisarExcel()">Descargar Excel de revisión</a>
               </div>
-              @if (generando()) { <p class="mf-ayuda m-0" role="status">Con archivos grandes puede tardar unos minutos.</p> }
               @for (s of salidas(); track s.carpeta; let ultima = $first) {
                 <div class="border-t border-borde pt-3">
                   <p class="m-0 mb-2 text-sm font-semibold">
@@ -129,9 +164,74 @@ type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
                   </div>
                 </div>
               }
+              @if (historial().length > 1) {
+                <details class="pr-historial border-t border-borde pt-3">
+                  <summary>Procesos anteriores ({{ historial().length - 1 }})</summary>
+                  <ul>
+                    @for (h of historial().slice(1); track h.id) {
+                      <li>
+                        <details>
+                          <summary>
+                            {{ h.inicio | date: 'dd/MM/yyyy HH:mm' }}
+                            <span [class]="'mf-badge ' + claseEstado[h.estado]">{{ textoEstado[h.estado] }}</span>
+                          </summary>
+                          <ol class="pr-registro">
+                            @for (l of h.registro; track $index) {
+                              <li [attr.data-nivel]="l.nivel"><time>{{ l.hora | date: 'HH:mm:ss' }}</time> {{ l.texto }}</li>
+                            }
+                          </ol>
+                        </details>
+                      </li>
+                    }
+                  </ul>
+                </details>
+              }
             </div>
           </section>
         </div>
+
+        <section class="mf-panel" aria-labelledby="t-earciba">
+          <div class="mf-panel-titulo">
+            <h2 id="t-earciba">En e-ARCIBA</h2>
+            <span class="mf-sub">
+              @if (earciba()?.consultado; as c) { Consultado el {{ c | date: 'dd/MM/yyyy HH:mm' }} · } Lo lee el bot desde <a routerLink="/configuracion/agip">Configuración › AGIP y bots</a>; no cambia nada en AGIP.
+            </span>
+          </div>
+          @if (earciba(); as e) {
+            @if (!e.consultado) {
+              <p class="mf-vacio">Todavía no se consultó e-ARCIBA.</p>
+            } @else if (!e.ddjj) {
+              <p class="mf-vacio">No hay ninguna DDJJ de este período en e-ARCIBA.</p>
+            } @else {
+              @let d = e.ddjj;
+              <p class="m-0 mb-3 flex flex-wrap items-center gap-2 text-sm">
+                <span class="mf-badge" [class]="d.presentada ? 'mf-badge-ok' : 'mf-badge-aviso'">{{ d.estado }}</span>
+                @if (d.fecha_presentacion) { <span>el {{ d.fecha_presentacion }}</span> }
+                @if (d.tipo) { <span class="mf-tenue">· {{ d.tipo }}</span> }
+                @if (d.importada) { <span class="mf-tenue">· cargada por importación</span> }
+                @if (d.vencimiento) { <span class="mf-tenue">· vence {{ d.vencimiento }}</span> }
+              </p>
+              <div class="overflow-x-auto">
+                <table class="mf-tabla">
+                  <thead><tr><th></th><th class="text-right">e-ARCIBA</th><th class="text-right">Esta página</th><th class="text-right">Diferencia</th></tr></thead>
+                  <tbody>
+                    @for (f of comparacion(); track f.etiqueta) {
+                      <tr>
+                        <td>{{ f.etiqueta }}</td>
+                        <td class="text-right">{{ f.importe ? (f.suyo | currency: 'ARS' : '$ ') : f.suyo }}</td>
+                        <td class="text-right">{{ f.importe ? (f.nuestro | currency: 'ARS' : '$ ') : f.nuestro }}</td>
+                        <td class="text-right" [class.font-bold]="f.dif !== 0">
+                          @if (f.suyo === null) { — } @else if (f.dif === 0) { <span class="mf-badge mf-badge-ok">Igual</span> }
+                          @else { {{ f.importe ? (f.dif | currency: 'ARS' : '$ ') : f.dif }} }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          }
+        </section>
 
         @if (r.notas) {
           <section class="mf-panel" id="notas" aria-labelledby="t-notas" data-tour="notas">
@@ -173,7 +273,9 @@ type FiltroNotas = 'todas' | 'pendientes' | 'no_encontradas';
                       <td class="mono font-semibold">{{ corto(n.nro_nc) }}</td>
                       <td>{{ n.fecha_nc }}</td>
                       <td class="mono">{{ n.documento | cuit }}</td>
-                      <td><span class="mono">{{ n.letra }} {{ corto(n.nro_comprobante) }}</span>&ngsp;<span class="mf-tenue">del {{ n.fecha }}</span></td>
+                      <td><span class="mono">{{ n.letra }} {{ corto(n.nro_comprobante) }}</span>&ngsp;<span class="mf-tenue">del {{ n.fecha }}</span>
+                        @if (deOtroMes(n)) { <span class="mf-badge mf-badge-aviso ml-1" title="El comprobante original es de otro mes. Cómo tratarlas está por definirse: revisalas antes de incluirlas.">Otro mes</span> }
+                      </td>
                       <td class="num">{{ n.a_deducir | currency: 'ARS' : '$ ' }}</td>
                       <td class="ar-detalle">
                         <span class="mf-badge" [class]="n.estado === 'encontrada' ? 'mf-badge-ok' : 'mf-badge-aviso'">{{ estados[n.estado] }}</span>
@@ -279,7 +381,39 @@ export class PeriodoDetalle {
   paginaProblemas = signal(1);
   elegidas = signal<ReadonlySet<number>>(new Set());
   ocupado = signal(false);
-  generando = signal(false);
+  historial = signal<Proceso[]>([]);
+  earciba = signal<EnEarciba | null>(null);
+  /** e-ARCIBA contra esta página, fila por fila (la diferencia es esta página − e-ARCIBA). */
+  comparacion = computed(() => {
+    const e = this.earciba();
+    if (!e?.ddjj) return [];
+    const d = e.ddjj, n = e.nuestro;
+    const fila = (etiqueta: string, suyo: number | null, nuestro: number | string, importe: boolean) => {
+      const nuestroN = Number(nuestro);
+      return { etiqueta, suyo, nuestro: nuestroN, importe, dif: suyo === null ? 0 : Math.round((nuestroN - suyo) * 100) / 100 };
+    };
+    return [
+      fila('Operaciones', d.operaciones, n.operaciones, false),
+      fila('Importe de las operaciones', d.importe_operaciones, n.importe_operaciones, true),
+      fila('Notas de crédito', d.notas, n.notas, false),
+      fila('Importe de las notas de crédito', d.importe_notas, n.importe_notas, true),
+      fila('A pagar', d.a_pagar, n.a_pagar, true),
+    ];
+  });
+  protected readonly proceso = inject(ProcesoService);
+  /** El proceso de este período: el que corre ahora o el último guardado. */
+  miProceso = computed(() => {
+    const p = this.proceso.actual();
+    return p?.periodo === this.id() ? p : (this.historial()[0] ?? null);
+  });
+  readonly textoEstado: Record<Proceso['estado'], string> = {
+    corriendo: 'Corriendo', terminado: 'Terminado', con_pendientes: 'Con pendientes',
+    error: 'Con error', cancelado: 'Cancelado', cortado: 'Cortado',
+  };
+  readonly claseEstado: Record<Proceso['estado'], string> = {
+    corriendo: 'mf-badge-acento', terminado: 'mf-badge-ok', con_pendientes: 'mf-badge-aviso',
+    error: 'mf-badge-error', cancelado: 'mf-badge-tenue', cortado: 'mf-badge-aviso',
+  };
   /** Qué panel está subiendo (muestra el spinner). */
   subiendo = signal<TipoArchivo | null>(null);
   /** Confirmación antes de pisar las NC ya decididas. */
@@ -289,7 +423,12 @@ export class PeriodoDetalle {
   filtro = signal<FiltroNotas>('todas');
   motivo = '';
 
+  private readonly titulo = inject(Title);
+
   constructor() {
+    const dejar = this.proceso.escuchar((p) => void this.alTerminar(p));
+    inject(DestroyRef).onDestroy(dejar);
+    effect(() => this.titulo.setTitle(`${nombrePeriodo(this.id())} · ARCIBA`));
     effect(() => {
       this.id();
       this.hacer(() => this.refrescar());
@@ -384,13 +523,41 @@ export class PeriodoDetalle {
     });
   }
 
-  generar() {
-    this.generando.set(true);
+  procesar() {
     void this.hacer(async () => {
-      const { carpeta } = await this.api.post<{ carpeta: string }>(`periodos/${this.id()}/generar`);
-      this.salidas.set(await this.api.get(`periodos/${this.id()}/salidas`));
-      this.toast.ok('TXT para AGIP generados', `Carpeta ${carpeta}.`);
-    }).finally(() => this.generando.set(false));
+      await this.proceso.iniciar(this.id());
+      this.toast.info('Procesando', 'Podés ir a otra pantalla: el avance se ve arriba.');
+    });
+  }
+
+  cancelar() {
+    void this.hacer(() => this.proceso.cancelar());
+  }
+
+  vacio(r: Resumen) {
+    return !r.operaciones && !r.notas;
+  }
+
+  /** Las últimas líneas del registro, que es lo que interesa mientras corre. */
+  ultimas(p: Proceso) {
+    return p.registro.slice(-8);
+  }
+
+  private async alTerminar(p: Proceso) {
+    if (p.periodo !== this.id()) return;
+    await this.refrescar();
+    if (p.estado === 'terminado') this.toast.ok('Período procesado', p.resultado.carpeta ? `Archivos en la carpeta ${p.resultado.carpeta}.` : '');
+    else if (p.estado === 'con_pendientes') this.toast.aviso('Procesado con pendientes', 'Mirá el registro: no se generaron los archivos.');
+    else if (p.estado === 'error') this.toast.error('El proceso falló', p.registro.at(-1)?.texto ?? '');
+  }
+
+  avisarListado() {
+    this.toast.info('Bajando el listado para SAP', 'Mandáselo al sector que carga los datos maestros en San Fernando.');
+  }
+
+  /** El comprobante original es de un mes distinto al período (dd/mm/aaaa). */
+  deOtroMes(n: Nota) {
+    return /^\d{2}\/\d{2}\/\d{4}$/.test(n.fecha) && `${n.fecha.slice(6)}-${n.fecha.slice(3, 5)}` !== this.id();
   }
 
   avisarExcel() {
@@ -422,6 +589,8 @@ export class PeriodoDetalle {
       this.cargarNotas(1),
       this.cargarProblemas(1),
       this.api.get<Salida[]>(`periodos/${this.id()}/salidas`).then((s) => this.salidas.set(s)),
+      this.api.get<Proceso[]>(`periodos/${this.id()}/procesos`).then((h) => this.historial.set(h)),
+      this.api.get<EnEarciba>(`periodos/${this.id()}/earciba`).then((e) => this.earciba.set(e), () => this.earciba.set(null)),
     ]);
   }
 

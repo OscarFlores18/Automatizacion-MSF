@@ -20,9 +20,13 @@ export interface Resumen {
   contribuyentes: number;
   contribuyentes_incompletos: number;
   contribuyentes_sin_verificar: number;
+  /** CUIT con la situación o la inscripción mal cargadas en SAP. */
+  clientes_a_corregir: number;
   totales: Record<'percepciones' | 'retenciones' | 'notas_incluidas' | 'notas_no_encontradas' | 'estimado', string>;
   anterior: { id: string; estimado: string | null };
   impedimento: string | null;
+  /** Cuándo se generaron los TXT por última vez (ISO). */
+  generado: string | null;
 }
 
 export interface Nota {
@@ -59,9 +63,54 @@ export interface Contribuyente {
   verificado: string | null;
 }
 
-export interface EstadoCuenta {
-  cuit: string | null;
+/** Lo que se muestra de una credencial: nunca la clave. */
+/** Lo presentado en e-ARCIBA para un período (última consulta del bot) contra lo nuestro. */
+export interface EnEarciba {
+  consultado: string | null;
+  ddjj: {
+    estado: string | null;
+    tipo: string | null;
+    presentada: boolean;
+    fecha_presentacion: string | null;
+    vencimiento: string | null;
+    importada: boolean;
+    operaciones: number | null;
+    importe_operaciones: number | null;
+    notas: number | null;
+    importe_notas: number | null;
+    a_pagar: number | null;
+  } | null;
+  nuestro: { operaciones: number; importe_operaciones: string; notas: number; importe_notas: string; a_pagar: string };
+}
+
+export interface Credencial {
+  sistema: 'agip' | 'arba' | 'arca';
+  nombre: string;
+  etiqueta_usuario: 'CUIT' | 'Usuario';
+  uso: string;
+  usuario: string | null;
   tiene_clave: boolean;
+}
+
+export interface LineaRegistro {
+  hora: string;
+  texto: string;
+  nivel: 'info' | 'ok' | 'aviso' | 'error';
+}
+
+export interface Proceso {
+  id: string;
+  periodo: string;
+  titulo: string;
+  estado: 'corriendo' | 'terminado' | 'con_pendientes' | 'error' | 'cancelado' | 'cortado';
+  paso: string;
+  actual: number;
+  total: number;
+  registro: LineaRegistro[];
+  inicio: string;
+  fin: string | null;
+  resultado: { carpeta?: string };
+  cancelar_pedido: boolean;
 }
 
 export interface Salida {
@@ -82,16 +131,6 @@ export class Api {
   private http = inject(HttpClient);
   /** Contribuyentes con datos faltantes: el número de la pestaña. */
   readonly incompletos = signal(0);
-  /** La cuenta de AGIP para el bot: null mientras no se sabe. */
-  readonly cuenta = signal<EstadoCuenta | null>(null);
-
-  async verCuenta(): Promise<void> {
-    try {
-      this.cuenta.set(await this.get<EstadoCuenta>('cuenta'));
-    } catch {
-      /* el error ya lo muestra la pantalla que la necesite */
-    }
-  }
 
   async contarIncompletos(): Promise<void> {
     try {
@@ -120,7 +159,7 @@ export function explicar(error: unknown): string[] {
   if (error instanceof HttpErrorResponse) {
     const cuerpo = error.error;
     if (typeof cuerpo?.detail === 'string') return [cuerpo.detail, ...(cuerpo.detalles ?? [])];
-    if (error.status === 0 || error.status >= 502) return ['No responde el backend. Fijate que siga abierto (backend\levantar.ps1).'];
+    if (error.status === 0 || error.status >= 502) return ['No responde el backend. Fijate que siga abierto (backend\\levantar.ps1).'];
   }
   console.error(error);
   return ['Algo falló. Probá de nuevo y, si sigue, mirá la ventana del backend.'];
