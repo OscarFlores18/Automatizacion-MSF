@@ -22,9 +22,77 @@ cd frontend; ng serve
 Abre <http://localhost:4220>; cada uno se cierra con Ctrl+C. `.\iniciar.ps1` sigue estando
 para prender las dos cosas juntas. Solo se puede entrar desde esta PC.
 
-No tiene login: en **Cuenta de AGIP** se cargan el CUIT y la clave fiscal que va a usar el bot
-para entrar a e-ARCIBA. La clave queda en el Administrador de credenciales de Windows
-(no en `backend/datos/`) y la página nunca la devuelve.
+No tiene login. En **Configuración** se cargan las credenciales con las que entran los bots
+(AGIP / e-ARCIBA, ARBA y ARCA) y la pausa entre consultas a AGIP. AGIP entra con la cuenta
+miBA: CUIL o correo electrónico y contraseña. SAP no lleva credencial: el TXT llega por mail y se carga en el período. Las claves quedan en el
+Administrador de credenciales de Windows (no en `backend/datos/`, ni en los logs) y la página
+nunca las devuelve: solo dice si están cargadas.
+
+## Bots
+
+Manejan el Chrome instalado en la PC (Playwright, `pip install -r backend/requirements.txt`), con
+la ventana visible y un perfil propio en `datos/navegador` (la sesión de miBA dura entre una corrida
+y otra). Con `ARCIBA_BOT_OCULTO=1` corren sin ventana. Corren en segundo plano, uno a la vez, con
+avance, registro y botón para cancelar.
+
+Reglas fijas (`backend/app/bots/`):
+- **Nunca** presentan, confirman, envían, firman, rectifican ni pagan: todos los clics pasan por
+  `seguro.clic`, que se niega a tocar esos botones y frena.
+- Si el sitio pide un captcha o un código, frenan y te piden que lo resuelvas en la ventana
+  (esperan 5 minutos).
+- Si algo sale mal, no reintentan solos: anotan el error y frenan.
+- La clave sale del Administrador de credenciales; nunca se anota en el registro.
+
+La cuenta miBA es de una persona: en Configuración, **Representa a** elige la empresa por la que operan
+(por defecto Materiales San Fernando; las opciones son las de la cuenta, las lee el bot al entrar).
+
+Lo que hay hoy (los dos **solo leen**):
+- **Probar ingreso**: entra con la cuenta miBA, elige la empresa, guarda captura y HTML de la
+  pantalla en `datos/bots/<fecha y hora>/` y cierra.
+- **Consultar e-ARCIBA**: entra, abre e-Arciba y lee la lista de DDJJ (estado, fecha de
+  presentación, operaciones, notas de crédito, importe a pagar) sin hacer clic en nada adentro.
+  Queda en `datos/earciba.json` (sin CUIT ni datos del firmante). Cada período muestra
+  **En e-ARCIBA**: lo presentado contra lo que calcula la página, con la diferencia.
+
+Lo que falta:
+- **Importar en e-ARCIBA**: para mapear la pantalla hace falta una DDJJ en borrador («Nueva DDJJ»),
+  y eso cambia la cuenta en AGIP: se hace solo con el OK explícito. Ojo: en e-ARCIBA el botón que
+  sube el TXT dice «Enviar» (no es presentar); el freno lo bloquea y habrá que permitir solo ese.
+- **Consulta de la situación de cada CUIT**: falta ver en qué servicio de AGIP está.
+
+## App de prueba (ventana propia)
+
+Como en ModuloNuevo: la misma página en una ventana de Windows, sin terminales ni navegador.
+
+```powershell
+.\build_app.ps1
+```
+
+Arma `dist\ARCIBA-prueba\ARCIBA-prueba.exe`, con el ícono de `assets\icono.ico`.
+Desde el código, sin armar el .exe: `cd frontend; npx ng build`, y después
+`.venv\Scripts\python desktop.py`.
+
+### Instalarla en otra PC
+
+En la otra PC no hace falta Python ni Node: todo va adentro de la carpeta.
+
+1. Copiar la carpeta `dist\ARCIBA-prueba` entera (no solo el .exe) a la otra PC, por ejemplo a
+   `C:\Programas\ARCIBA-prueba`.
+2. Abrir `ARCIBA-prueba.exe`. Para tenerla a mano: clic derecho en el .exe → **Mostrar más
+   opciones** → **Enviar a** → **Escritorio (crear acceso directo)**.
+3. Si Windows muestra «Windows protegió su PC» (pasa con los .exe nuevos sin firma): **Más
+   información** → **Ejecutar de todas formas**. Solo la primera vez.
+4. Necesita WebView2, que ya viene con Windows 10 y 11. Si la ventana queda en blanco, instalar
+   «Microsoft Edge WebView2 Runtime» desde la página de Microsoft.
+5. Cargar las credenciales en **Configuración**: cada PC tiene su propio Administrador de
+   credenciales, así que no viajan con la carpeta.
+
+Para actualizarla, se cierra la app y se reemplaza la carpeta: los datos no se pierden, porque
+están en `Documentos\ARCIBA-prueba` y no en la carpeta de la app.
+
+Es una copia **aparte**: guarda todo en `Documentos\ARCIBA-prueba` y las credenciales
+con otro nombre («ARCIBA prueba - AGIP», «… - ARBA», etc.), así que no toca los períodos ni las cuentas
+de la página. Para empezar de cero, se borra esa carpeta con la app cerrada.
 
 ## Uso
 
@@ -36,9 +104,26 @@ para entrar a e-ARCIBA. La clave queda en el Administrador de credenciales de Wi
    En `ejemplos/` hay dos TXT inventados.
 2. Completar los contribuyentes que falten.
 3. Decidir qué hacer con las notas de crédito no encontradas.
-4. Descargar el Excel de revisión y generar los TXT.
+4. **Procesar**: revisa los archivos, completa los CUIT y, si no falta nada, genera el Excel y
+   los TXT. Corre en segundo plano con avance y registro en vivo, se puede cancelar (lo ya hecho
+   queda guardado) y corre uno a la vez. Cada proceso queda en el historial del período.
+   La consulta automática a AGIP todavía no está: los CUIT sin situación se completan a mano.
 
 Para que una NC encuentre su comprobante de un mes anterior, ese mes tiene que estar cargado.
+Las NC cuyo comprobante es de otro mes llevan la marca **Otro mes**: cómo tratarlas (neutralizarlas
+contra otra factura, llevarlas a pérdida o reclamarlas al cliente) está por definirse, así que la
+página solo las señala.
+
+### Clientes mal cargados en SAP
+
+Lo acordado: **no se tocan los datos maestros de SAP**. La página corrige la situación y el número
+solo para el TXT, y arma el listado para mandarle al sector que los carga en San Fernando:
+«Revisá» → **Clientes mal cargados en SAP** → *Bajar listado* (también va como hoja
+«Para corregir en SAP» en el Excel de revisión). Dice cómo vino cada CUIT, cómo es correcto y
+por qué. En naranja, los que todavía hay que verificar en AGIP.
+
+No se listan los cambios que son solo de formato del TXT (Convenio con el CUIT, No inscripto con
+ceros): SAP guarda bien el número de IIBB y no es un error suyo.
 
 ## Excel de percepciones y retenciones
 
@@ -89,6 +174,7 @@ Diseños de AGIP implementados (vigentes desde enero de 2022):
 - Confirmar la cuenta del importe a pagar.
 - Controlar los dos dígitos verificadores del número local: AGIP no publica el cálculo en el diseño.
 - Comparar el resultado con un mes ya presentado.
+- Definir el tratamiento de las NC de meses anteriores (quedó para más debate en la reunión).
 
 ## Datos
 
