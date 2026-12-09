@@ -1,10 +1,11 @@
 import { Component, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Alerta } from './alerta';
-import { Api, Credencial, explicar } from './api';
-import { ConfirmModal } from './confirm-modal';
-import { CuitPipe } from './cuit.pipe';
-import { ToastService } from './toast';
+import { Alerta } from '../../shared/components/alerta';
+import { Api, explicar } from '../../core/services/api';
+import { Credencial } from '../../shared/models/modelos';
+import { ConfirmModal } from '../../shared/components/confirm-modal';
+import { CuitPipe } from '../../shared/pipes/cuit.pipe';
+import { ToastService } from '../../core/services/toast.service';
 
 /** Siglas para el ícono de cada sitio. */
 const SIGLAS: Record<string, string> = { agip: 'AG', arba: 'AR', arca: 'AC' };

@@ -1,5 +1,5 @@
 import { Component, inject } from '@angular/core';
-import { Credencial } from './api';
+import { Credencial } from '../../shared/models/modelos';
 import { EstadoConfiguracion } from './configuracion';
 import { CredencialPanel } from './credencial';
 

@@ -96,18 +96,45 @@ de la página. Para empezar de cero, se borra esa carpeta con la app cerrada.
 
 ## Uso
 
-1. Crear el período y cargar los archivos, cada uno en su cuadro:
-   - **Percepciones** y **Retenciones**: un Excel (.xlsx) cada una. También sirve el TXT de AGIP
-     (226 caracteres por línea): de cada cuadro se toma solo lo suyo.
-   - **Notas de crédito**: el TXT en formato AGIP (119 caracteres por línea).
+La página (ARCIBA Control) tiene una barra lateral con las secciones y, arriba, el **período en
+uso** (lo usan Conciliación, Validaciones, Hallazgos y Automatización), el estado del sistema y la
+ayuda «?».
 
-   En `ejemplos/` hay dos TXT inventados.
-2. Completar los contribuyentes que falten.
-3. Decidir qué hacer con las notas de crédito no encontradas.
-4. **Procesar**: revisa los archivos, completa los CUIT y, si no falta nada, genera el Excel y
-   los TXT. Corre en segundo plano con avance y registro en vivo, se puede cancelar (lo ya hecho
-   queda guardado) y corre uno a la vez. Cada proceso queda en el historial del período.
-   La consulta automática a AGIP todavía no está: los CUIT sin situación se completan a mano.
+| Sección | Para qué |
+| --- | --- |
+| Nueva ejecución | Cargar los archivos del mes, ver el resumen e iniciar |
+| Conciliación | Las NC contra su comprobante original; decidir incluir o excluir |
+| Validaciones | Cada control del sistema con su resultado y el detalle |
+| Automatización | Etapas, registro, bots de AGIP (solo leen), comparación con e-ARCIBA y capturas |
+| Hallazgos | Errores y avisos con la acción sugerida; **Descargar hallazgos en Excel** |
+| Historial | Todas las ejecuciones; cada una con sus archivos, evidencias y registro |
+| Configuración | Credenciales, preferencias de automatización, navegador y permisos |
+
+En **Nueva ejecución**:
+
+1. Soltar el **TXT de SAP** (percepciones y retenciones juntas, 226 caracteres por línea) y, si
+   llegó, el **TXT de notas de crédito** (119 caracteres). Si mandaron Excel, se tilda «Las
+   percepciones o retenciones vinieron en Excel» (uno de percepciones y otro de retenciones). El
+   **Excel del mayor contable** figura como «Próximamente»: falta un ejemplo real. En `ejemplos/` hay dos TXT inventados.
+2. El mes sale de las fechas del archivo. Si trae fechas de varios meses, o el elegido no coincide,
+   avisa: decide la persona. No hace falta crear el período antes: se crea solo.
+3. **Iniciar ejecución** (con un resumen antes). Corre en segundo plano, de a una, se puede
+   cancelar y queda en el Historial. Las etapas se siguen en **Automatización**:
+   1. **Lectura de archivos**.
+   2. **Conciliación de notas de crédito**, contra los comprobantes de todos los meses cargados.
+   3. **Clasificación de contribuyentes** (situación e inscripción).
+   4. **Generación y control del TXT**: genera el Excel de hallazgos y los TXT, y vuelve a leer los
+      TXT como los leería AGIP para comparar línea por línea, campo por campo y el total.
+   5. **Comparación con e-ARCIBA**: con la cuenta de AGIP cargada, el bot lee la DDJJ del mes
+      (solo lee) y compara operaciones e importe.
+   6. **Importación y presentación**: detenida siempre. Importar crea un borrador en e-ARCIBA y
+      necesita autorización; presentar lo hace siempre una persona.
+
+La ejecución **se detiene donde falta una decisión** y termina «con pendientes»: NC sin decidir (no
+hay regla aprobada), CUIT sin situación (la consulta automática a AGIP todavía no está), errores en
+los datos o diferencias con e-ARCIBA. Se resuelven en Conciliación, Contribuyentes o en SAP (ver
+Hallazgos) y se vuelve a ejecutar.
+Si e-ARCIBA falla, no reintenta: muestra el error y sigue con lo demás ya hecho.
 
 Para que una NC encuentre su comprobante de un mes anterior, ese mes tiene que estar cargado.
 Las NC cuyo comprobante es de otro mes llevan la marca **Otro mes**: cómo tratarlas (neutralizarlas
@@ -118,7 +145,7 @@ página solo las señala.
 
 Lo acordado: **no se tocan los datos maestros de SAP**. La página corrige la situación y el número
 solo para el TXT, y arma el listado para mandarle al sector que los carga en San Fernando:
-«Revisá» → **Clientes mal cargados en SAP** → *Bajar listado* (también va como hoja
+**Validaciones** → **Clientes mal cargados en SAP** (también va como hoja
 «Para corregir en SAP» en el Excel de revisión). Dice cómo vino cada CUIT, cómo es correcto y
 por qué. En naranja, los que todavía hay que verificar en AGIP.
 
@@ -169,7 +196,8 @@ Diseños de AGIP implementados (vigentes desde enero de 2022):
 
 - Probar la carga con un Excel real de percepciones y otro de retenciones y ajustar los títulos
   si usan otros nombres.
-- Leer el TXT del libro mayor: se necesita un archivo real para conocer su formato.
+- Leer el Excel o TXT del mayor contable: se necesita un archivo real para conocer su formato.
+- Importar en e-ARCIBA: falta la autorización y un borrador de prueba.
 - Compensar notas de crédito que se anulan entre sí: falta la regla contable.
 - Confirmar la cuenta del importe a pagar.
 - Controlar los dos dígitos verificadores del número local: AGIP no publica el cálculo en el diseño.

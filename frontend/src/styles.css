@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Mismo sistema de diseño que ModuloNuevo (Control de Facturas): variables, piezas `mf-*`,
+/* Sistema de diseño de ARCIBA Control (basado en el de ModuloNuevo): variables, piezas `mf-*`,
    encabezado `cf-*`, filtros `cl-*` y cuadros de carga `fx-*`. Si se cambia allá, conviene
    traer el cambio acá para que las dos páginas se sigan viendo iguales. */
 
@@ -8,35 +8,35 @@
   --font-sans: "Nunito Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
 
-  --color-fondo: #eaf0fb;
+  --color-fondo: #f5f7fa;
   --color-panel: #ffffff;
-  --color-panel-alt: #f3f6fc;
-  --color-borde: #d5deee;
-  --color-texto: #1f2a37;
+  --color-panel-alt: #f1f4f8;
+  --color-borde: #dde3eb;
+  --color-texto: #1c2633;
   --color-tenue: #64748b;
-  --color-acento: #2563eb;
-  --color-acento-fuerte: #1d4ed8;
-  --color-vivo: #06b6d4;
-  --color-marino: #1b2f57;
+  --color-acento: #2479c5;
+  --color-acento-fuerte: #1c62a3;
+  --color-vivo: #4b9bdc;
+  --color-marino: #17243a;
   /* Estados: el color fuerte es solo para la línea de la izquierda, los íconos y
      los bordes de un campo inválido; los fondos y bordes de avisos y badges son
      las versiones «suave» y «borde», para que avisen sin gritar. */
   --color-ok: #2f855a;
   --color-error: #c53030;
-  --color-aviso: #b7791f;
+  --color-aviso: #c46b12;
   /* Texto de los badges y avisos sobre su fondo tenue. */
-  --color-acento-texto: #1d4ed8;
+  --color-acento-texto: #1c62a3;
   --color-ok-texto: #276749;
   --color-error-texto: #9b2c2c;
-  --color-aviso-texto: #7a4f0f;
+  --color-aviso-texto: #8a4a0b;
   --color-ok-suave: #f1f8f4;
   --color-ok-borde: #cfe5d8;
   --color-error-suave: #fdf5f5;
   --color-error-borde: #f0d4d4;
-  --color-aviso-suave: #fdf9f0;
-  --color-aviso-borde: #eedfbf;
-  --color-info-suave: #f3f7fd;
-  --color-info-borde: #d6e2f6;
+  --color-aviso-suave: #fef7ee;
+  --color-aviso-borde: #f5d9b8;
+  --color-info-suave: #eef5fb;
+  --color-info-borde: #cfe1f1;
 }
 
 :root {
@@ -1549,3 +1549,141 @@ h2.mf-titulo-pantalla {
 .pr-historial li summary { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .pr-historial li .pr-registro { margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .pr-barra > span { transition: none; } }
+
+
+/* --- ARCIBA Control: identidad sobria, sin degradés -------------------------------------
+   Azul oscuro #17243A para la identidad, azul #2479C5 para las acciones, fondo #F5F7FA.
+   Esto va al final a propósito: pisa los degradés del sistema heredado. */
+
+html,
+body {
+  background: var(--color-fondo);
+}
+
+.mf-btn:not(.mf-btn-suave, .mf-btn-peligro, .mf-btn-ok, .mf-btn-link) {
+  background: var(--color-acento);
+}
+.mf-btn:not(.mf-btn-suave, .mf-btn-peligro, .mf-btn-ok, .mf-btn-link):not(:disabled):hover {
+  background: var(--color-acento-fuerte);
+}
+.mf-btn-suave:not(:disabled):hover {
+  border-color: var(--color-acento);
+  color: var(--color-acento-texto);
+}
+.mf-btn-ok {
+  background: var(--color-ok);
+  box-shadow: none;
+}
+.mf-card-alerta {
+  background: var(--color-error-suave);
+}
+.mf-card-ok {
+  background: var(--color-ok-suave);
+}
+.mf-card-acento {
+  background: var(--color-info-suave);
+}
+.mf-barra-relleno {
+  background: var(--color-acento);
+}
+.cf-flotante {
+  background: var(--color-marino);
+}
+.mf-panel {
+  background: var(--color-panel);
+  box-shadow: 0 1px 3px rgba(23, 36, 58, 0.06);
+  border-radius: 10px;
+}
+.mf-panel:hover,
+.mf-panel:focus-within {
+  border-color: var(--color-borde);
+  box-shadow: 0 1px 3px rgba(23, 36, 58, 0.06);
+}
+.mf-main > * {
+  animation: none;
+}
+
+/* Estructura: barra lateral fija, barra superior y el contenido con su propio scroll. */
+.ly-shell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+}
+.ly-shell {
+  overflow: hidden;
+  align-items: stretch;
+}
+.ly-contenido > .mf-main {
+  justify-content: flex-start;
+}
+.ly-shell > app-sidebar {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  min-height: 0;
+}
+.ly-shell > app-topbar {
+  grid-column: 2;
+  grid-row: 1;
+}
+.ly-contenido {
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--color-fondo);
+}
+/* Avisos, recorrido y «volver arriba» flotan: no ocupan lugar en la grilla. */
+.ly-shell > app-toasts,
+.ly-shell > app-recorrido {
+  position: fixed;
+}
+.ly-contenido > .mf-main {
+  max-width: 1600px;
+  background: transparent;
+  padding: 22px clamp(16px, 3vw, 36px) 36px;
+}
+@media (max-width: 860px) {
+  .ly-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .ly-shell > app-sidebar {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .ly-shell > app-topbar {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .ly-contenido {
+    grid-column: 1;
+    grid-row: 3;
+  }
+}
+
+/* Pantallas: título y acciones arriba. */
+.pg-cabecera { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.pg-cabecera h1 { margin: 0; color: var(--color-texto); font-size: 1.45rem; font-weight: 800; letter-spacing: -0.01em; }
+.pg-cabecera p { margin: 4px 0 0; color: var(--color-tenue); font-size: 0.9rem; }
+.pg-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Barra de filtros arriba de una tabla. */
+.pg-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.pg-buscar { position: relative; flex: 1 1 220px; max-width: 340px; }
+.pg-buscar svg { position: absolute; left: 10px; top: 50%; width: 16px; height: 16px; color: var(--color-tenue); transform: translateY(-50%); pointer-events: none; }
+.pg-buscar input { width: 100%; padding-left: 32px; }
+
+/* Indicador de estado (punto + texto). */
+.pg-punto { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; }
+.pg-punto::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--color-tenue); }
+.pg-punto[data-estado='ok']::before { background: var(--color-ok); }
+.pg-punto[data-estado='aviso']::before { background: var(--color-aviso); }
+.pg-punto[data-estado='error']::before { background: var(--color-error); }
+.pg-punto[data-estado='acento']::before { background: var(--color-acento); }
+
+/* Esqueleto mientras carga: un pulso suave, sin brillo que corre. */
+.sk { display: block; border-radius: 6px; background: var(--color-panel-alt); animation: sk-pulso 1.4s ease-in-out infinite; }
+@keyframes sk-pulso { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }

@@ -70,9 +70,13 @@ def test_borrar(api, llavero):
 
 
 def test_ajustes(api):
-    assert api.get("/api/ajustes").json() == {"pausa_agip_s": 3.0, "representado": "MATERIALES SAN FERNANDO"}
-    assert api.put("/api/ajustes", json={"pausa_agip_s": 5}).json() == {"pausa_agip_s": 5.0, "representado": "MATERIALES SAN FERNANDO"}
-    assert api.put("/api/ajustes", json={"representado": "  Empresa   SA "}).json() == {"pausa_agip_s": 5.0, "representado": "Empresa SA"}
-    assert api.get("/api/ajustes").json() == {"pausa_agip_s": 5.0, "representado": "Empresa SA"}
+    base = {"pausa_agip_s": 3.0, "representado": "MATERIALES SAN FERNANDO", "navegador_oculto": False, "comparar_earciba": True}
+    assert api.get("/api/ajustes").json() == base
+    assert api.put("/api/ajustes", json={"pausa_agip_s": 5}).json() == base | {"pausa_agip_s": 5.0}
+    assert api.put("/api/ajustes", json={"representado": "  Empresa   SA "}).json()["representado"] == "Empresa SA"
+    assert api.put("/api/ajustes", json={"navegador_oculto": True, "comparar_earciba": False}).json() == base | {
+        "pausa_agip_s": 5.0, "representado": "Empresa SA", "navegador_oculto": True, "comparar_earciba": False}
+    from app.bots import navegador
+    assert navegador.oculto()
     assert api.put("/api/ajustes", json={"representado": " "}).json()["representado"] == "MATERIALES SAN FERNANDO"
     assert api.put("/api/ajustes", json={"pausa_agip_s": 0}).status_code == 422

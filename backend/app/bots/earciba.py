@@ -76,6 +76,7 @@ def consultar(p: Proceso) -> dict:
         p.seguir()
         p.avance("Leer las declaraciones juradas", 4, 4)
         ddjj = leer(pagina)
+        navegador.guardar_captura(pagina, "earciba-declaraciones")  # evidencia de lo que se leyó
     datos = {"consultado": datetime.now().isoformat(timespec="seconds"), "empresa": empresa.split("[")[0].strip(), "ddjj": ddjj}
     ARCHIVO.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
     presentadas = sum(d["presentada"] for d in ddjj)

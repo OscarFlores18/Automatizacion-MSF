@@ -8,6 +8,7 @@ otra y no hay que iniciar sesión cada vez. Con ARCIBA_BOT_OCULTO=1 corre sin ve
 from __future__ import annotations
 
 import os
+import re
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +21,9 @@ CAPTURAS = DATOS / "bots"
 
 
 def oculto() -> bool:
-    return os.environ.get("ARCIBA_BOT_OCULTO") == "1"
+    from .. import ajustes
+
+    return os.environ.get("ARCIBA_BOT_OCULTO") == "1" or bool(ajustes.leer().get("navegador_oculto"))
 
 
 @contextmanager
@@ -40,6 +43,31 @@ def abrir():
             yield contexto.pages[0] if contexto.pages else contexto.new_page()
         finally:
             contexto.close()
+
+
+def capturas(desde: str | None = None, hasta: str | None = None) -> list[dict]:
+    """Las capturas guardadas, de la más nueva a la más vieja. «desde» y «hasta»: fechas ISO."""
+    if not CAPTURAS.is_dir():
+        return []
+    lista = []
+    for carpeta in sorted((c for c in CAPTURAS.iterdir() if c.is_dir()), reverse=True):
+        try:
+            cuando = datetime.strptime(carpeta.name, "%Y-%m-%d_%H%M%S").isoformat()
+        except ValueError:
+            continue
+        if (desde and cuando < desde[:19]) or (hasta and cuando > hasta[:19]):
+            continue
+        for png in sorted(carpeta.glob("*.png")):
+            lista.append({"carpeta": carpeta.name, "archivo": png.name, "nombre": png.stem.replace("-", " "), "fecha": cuando})
+    return lista
+
+
+def captura(carpeta: str, archivo: str) -> Path | None:
+    """La ruta de una captura, solo si es un .png de la carpeta de capturas."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}", carpeta) or not re.fullmatch(r"[\w-]+\.png", archivo):
+        return None
+    ruta = CAPTURAS / carpeta / archivo
+    return ruta if ruta.is_file() else None
 
 
 def guardar_captura(pagina, nombre: str) -> Path:

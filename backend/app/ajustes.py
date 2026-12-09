@@ -12,6 +12,10 @@ POR_DEFECTO = {
     "pausa_agip_s": 3.0,
     # A quién representa la cuenta miBA en AGIP: el CUIT o parte del nombre de la empresa.
     "representado": "MATERIALES SAN FERNANDO",
+    # Chrome sin ventana. Si algo pide un captcha, el bot se frena y pide abrirlo con ventana.
+    "navegador_oculto": False,
+    # Al iniciar una ejecución, viene marcado «comparar con e-ARCIBA».
+    "comparar_earciba": True,
 }
 _candado = threading.Lock()
 

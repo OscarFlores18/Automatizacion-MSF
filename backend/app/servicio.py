@@ -103,6 +103,45 @@ def crear_periodo(s: Session, anio: int, mes: int) -> str:
     return periodo_id
 
 
+def asegurar_periodo(s: Session, periodo_id: str) -> str:
+    """Crea el período si no existe (para la ejecución completa, que no pide crearlo antes)."""
+    m = re.fullmatch(r"(\d{4})-(\d{2})", periodo_id)
+    if not m or not 1 <= int(m[2]) <= 12:
+        raise ErrorDeUso("El período tiene que ser AAAA-MM.")
+    if int(m[1]) < 2022:
+        raise ErrorDeUso("El diseño de registro implementado rige desde enero de 2022.")
+    if periodo_id > f"{datetime.now():%Y-%m}":
+        raise ErrorDeUso("No se puede procesar un período futuro.")
+    with candado:
+        if not s.get(Periodo, periodo_id):
+            s.add(Periodo(id=periodo_id))
+            _guardar(s)
+    return periodo_id
+
+
+def detectar_periodo(contenido: bytes, tipo: str) -> dict:
+    """De qué mes es un archivo, según las fechas de sus líneas. No guarda nada.
+
+    Si trae fechas de más de un mes, se devuelven todos: decide la persona.
+    """
+    lineas, _ = _lineas_de(contenido, tipo)
+    campo = "fecha_nc" if tipo == "NC" else "fecha"
+    meses: Counter[str] = Counter()
+    sin_fecha = 0
+    for _, texto in lineas:
+        fecha = arciba.separar(texto, "NC" if tipo == "NC" else "RP")[campo]
+        if arciba.a_fecha(fecha):
+            meses[f"{fecha[6:]}-{fecha[3:5]}"] += 1
+        else:
+            sin_fecha += 1
+    return {
+        "lineas": len(lineas),
+        "periodo": meses.most_common(1)[0][0] if meses else None,
+        "meses": [{"periodo": m, "lineas": n} for m, n in sorted(meses.items())],
+        "sin_fecha": sin_fecha,
+    }
+
+
 def _lineas_de(contenido: bytes, tipo: str) -> tuple[list[tuple[int, str]], int]:
     """(líneas AGIP, cuántas se dejaron de lado por ser del otro tipo de operación)."""
     if tipo in ("RP", "NC"):
@@ -250,11 +289,19 @@ def evaluar(s: Session, periodo_id: str) -> Evaluacion:
 def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
     ev = Evaluacion()
 
-    def anotar(archivo: str, linea: int, documento: str, problemas: list[Problema]) -> None:
+    def anotar(archivo: str, linea: int, r: Registro, problemas: list[Problema]) -> None:
+        if archivo == "NC":
+            comprobante, importe = r["nro_nc"].lstrip("0") or "0", r["a_deducir"]
+        else:
+            comprobante, importe = f"{r['letra']} {r['nro_comprobante'].lstrip('0') or '0'}", r["total"]
+        valor = arciba.a_importe(importe)
         for p in problemas:
+            tipo = tipo_de_problema(p.campo)
             ev.problemas.append(
-                {"archivo": archivo, "linea": linea, "documento": documento,
-                 "nivel": p.nivel, "campo": p.campo, "mensaje": p.mensaje}
+                {"archivo": archivo, "linea": linea, "documento": r["documento"], "comprobante": comprobante,
+                 "importe": str(valor) if valor is not None else None,
+                 "nivel": p.nivel, "campo": p.campo, "tipo": tipo, "mensaje": p.mensaje,
+                 "recomendacion": recomendacion(tipo, p.nivel, p.campo)}
             )
 
     # Percepciones y retenciones: se corrige la identificación y después se valida.
@@ -282,7 +329,7 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
         vistas[clave] += 1
         if vistas[clave] == 2:
             problemas.append(Problema("aviso", "nro_comprobante", "El comprobante está repetido en el archivo."))
-        anotar("R" if r["tipo_operacion"] == planilla.RETENCION else "P", linea, r["documento"], problemas)
+        anotar("R" if r["tipo_operacion"] == planilla.RETENCION else "P", linea, r, problemas)
         ev.operaciones.append((linea, r))
 
     # Notas de crédito: se buscan contra los comprobantes de todos los períodos cargados.
@@ -308,9 +355,54 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
                     Problema("aviso", "monto_nc",
                              f"Las NC suman {acreditado[clave]} y el comprobante original es de {sujeto}.")
                 )
-        anotar("NC", f.linea, r["documento"], problemas)
+        anotar("NC", f.linea, r, problemas)
     ev.problemas.sort(key=lambda p: p["nivel"] != "error")
     return ev
+
+
+TIPOS_DE_PROBLEMA = {
+    "contribuyente": "Contribuyente",
+    "importe": "Importe",
+    "fecha": "Fecha",
+    "comprobante": "Comprobante",
+    "cuit": "CUIT",
+    "formato": "Formato",
+}
+
+
+def tipo_de_problema(campo: str) -> str:
+    """En qué grupo cae un problema, según el campo del diseño de registro."""
+    if campo in ("situacion_ib", "inscripcion_ib", "situacion_iva", "razon_social"):
+        return "contribuyente"
+    if campo in ("documento", "tipo_documento"):
+        return "cuit"
+    if campo.startswith("fecha"):
+        return "fecha"
+    if campo in ("monto_comprobante", "otros_conceptos", "iva", "monto_sujeto", "alicuota", "practicada", "total",
+                 "monto_nc", "a_deducir"):
+        return "importe"
+    if campo in ("nro_comprobante", "nro_nc", "letra", "tipo_comprobante", "certificado", "norma"):
+        return "comprobante"
+    return "formato"
+
+
+def recomendacion(tipo: str, nivel: str, campo: str) -> str:
+    """Qué hacer con un problema. Solo dice dónde se resuelve: no decide criterios contables."""
+    if campo == "inscripcion_ib" and tipo == "contribuyente":
+        return "Completá la situación y la inscripción del CUIT en Contribuyentes."
+    if tipo == "contribuyente":
+        return "Revisá los datos del contribuyente en Contribuyentes."
+    if nivel == "aviso" and campo == "fecha":
+        return "Confirmá que la operación corresponda a este período."
+    if nivel == "aviso" and campo in ("nro_comprobante", "nro_nc"):
+        return "Fijate si el comprobante se cargó dos veces en SAP."
+    if nivel == "aviso" and campo == "monto_nc":
+        return "Revisá las notas de crédito de ese comprobante en Conciliación."
+    if tipo == "importe":
+        return "Corregí el importe en SAP y volvé a cargar el archivo."
+    if tipo == "cuit":
+        return "Corregí el CUIT en SAP y volvé a cargar el archivo."
+    return "Corregí el dato en el archivo de origen y volvé a cargarlo." if nivel == "error" else "Revisalo antes de presentar."
 
 
 def _originales(s: Session, claves: set[str]) -> dict[str, list[Registro]]:
@@ -455,6 +547,37 @@ def generar(s: Session, periodo_id: str) -> str:
         for archivo, contenido in archivos.items():
             (carpeta / archivo).write_bytes(contenido)
     return nombre
+
+
+def controlar_salida(periodo_id: str, carpeta: str, ev: Evaluacion) -> list[str]:
+    """Vuelve a leer los TXT generados como los leería AGIP y los compara con lo evaluado."""
+    fallas: list[str] = []
+    salida = carpeta_salidas(periodo_id) / carpeta
+    incluidas = [n.registro for n in ev.notas if n.incluida]
+    for tipo, esperados in (("RP", [r for _, r in ev.operaciones]), ("NC", incluidas)):
+        archivo = salida / f"ARCIBA_{tipo}_{periodo_id}.txt"
+        if not esperados:
+            if archivo.exists():
+                fallas.append(f"Sobra el TXT de {tipo}.")
+            continue
+        try:
+            leidos = [arciba.separar(t, tipo) for _, t in arciba.leer_lineas(archivo.read_bytes(), tipo)]
+        except (OSError, arciba.ArchivoInvalido) as e:
+            fallas.append(f"El TXT de {tipo} no se puede leer ({e}).")
+            continue
+        if len(leidos) != len(esperados):
+            fallas.append(f"El TXT de {tipo} tiene {len(leidos)} líneas y tendría que tener {len(esperados)}.")
+            continue
+        if any(dict(a) != dict(b) for a, b in zip(leidos, esperados)):
+            fallas.append(f"El TXT de {tipo} no coincide campo por campo con lo revisado.")
+        validar = arciba.validar_rp if tipo == "RP" else arciba.validar_nc
+        errores = sum(p.nivel == "error" for r in leidos for p in validar(r))
+        if errores:
+            fallas.append(f"El TXT de {tipo} tiene {errores} errores de formato.")
+        campo = "total" if tipo == "RP" else "a_deducir"
+        if _suma(r[campo] for r in leidos) != _suma(r[campo] for r in esperados):
+            fallas.append(f"El total del TXT de {tipo} no coincide.")
+    return fallas
 
 
 def clientes_a_corregir(ev: Evaluacion, contribuyentes: dict[str, Contribuyente]) -> list[dict]:

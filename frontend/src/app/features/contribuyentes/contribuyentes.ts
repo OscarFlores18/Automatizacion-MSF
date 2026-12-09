@@ -2,12 +2,13 @@ import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Alerta } from './alerta';
-import { Api, Contribuyente, Pagina, explicar, paginaVacia } from './api';
-import { CuitPipe } from './cuit.pipe';
-import { Encabezado } from './encabezado';
-import { Paginador } from './paginador';
-import { ToastService } from './toast';
+import { Alerta } from '../../shared/components/alerta';
+import { Api, explicar } from '../../core/services/api';
+import { Contribuyente, Pagina, paginaVacia } from '../../shared/models/modelos';
+import { CuitPipe } from '../../shared/pipes/cuit.pipe';
+import { Encabezado } from '../../shared/components/encabezado';
+import { Paginador } from '../../shared/components/paginador';
+import { ToastService } from '../../core/services/toast.service';
 
 @Component({
   imports: [Alerta, CuitPipe, DatePipe, Encabezado, FormsModule, Paginador, RouterLink],
@@ -89,7 +90,7 @@ import { ToastService } from './toast';
                     <div class="cf-vacio">
                       <strong>Todavía no hay contribuyentes</strong>
                       <p>Aparecen solos cuando cargás el TXT de percepciones y retenciones de un período.</p>
-                      <a class="mf-btn" routerLink="/">Ir a Períodos</a>
+                      <a class="mf-btn" routerLink="/">Ir al Panel</a>
                     </div>
                   }
                 </td>

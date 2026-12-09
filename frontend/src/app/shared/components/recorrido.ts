@@ -1,5 +1,5 @@
 import { Component, DestroyRef, ElementRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
-import { RecorridoService } from './recorrido.service';
+import { RecorridoService } from '../../core/services/recorrido.service';
 
 interface Caja {
   top: number;

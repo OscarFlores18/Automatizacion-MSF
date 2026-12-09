@@ -1,7 +1,3 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
-
 /** Percepciones, retenciones y notas de crédito: un cuadro de carga cada una. */
 export type TipoArchivo = 'P' | 'R' | 'NC';
 
@@ -31,6 +27,8 @@ export interface Resumen {
 
 export interface Nota {
   id: number;
+  /** Del contribuyente, si está en la base. */
+  razon_social?: string;
   linea: number;
   estado: 'encontrada' | 'con_diferencias' | 'no_encontrada';
   detalle: string;
@@ -46,13 +44,48 @@ export interface Nota {
   a_deducir: string;
 }
 
+/** Un hallazgo: un error o aviso encontrado en los archivos. */
 export interface Problema {
   archivo: TipoArchivo;
   linea: number;
   documento: string;
+  /** «A 100001234» o el número de la NC. */
+  comprobante: string;
+  importe: string | null;
   nivel: 'error' | 'aviso';
   campo: string;
+  /** contribuyente | importe | fecha | comprobante | cuit | formato */
+  tipo: string;
   mensaje: string;
+  recomendacion: string;
+}
+
+export interface PaginaHallazgos extends Pagina<Problema> {
+  por_tipo: Record<string, number>;
+  por_nivel: Partial<Record<'error' | 'aviso', number>>;
+  /** Cuántos de cada tipo son errores (el resto son avisos). */
+  errores_por_tipo: Record<string, number>;
+  tipos: Record<string, string>;
+}
+
+/** Una captura de pantalla que guardó un bot (evidencia). */
+export interface Evidencia {
+  carpeta: string;
+  archivo: string;
+  nombre: string;
+  fecha: string;
+}
+
+export interface Ajustes {
+  pausa_agip_s: number;
+  representado: string;
+  navegador_oculto: boolean;
+  comparar_earciba: boolean;
+}
+
+export interface Representado {
+  cuit: string;
+  nombre: string;
 }
 
 export interface Contribuyente {
@@ -109,8 +142,24 @@ export interface Proceso {
   registro: LineaRegistro[];
   inicio: string;
   fin: string | null;
-  resultado: { carpeta?: string };
+  resultado: { carpeta?: string; registros?: number; errores?: number; avisos?: number };
   cancelar_pedido: boolean;
+  /** Las etapas de una ejecución completa (vacío en los demás procesos). */
+  etapas?: Etapa[];
+}
+
+export interface Etapa {
+  nombre: string;
+  estado: 'pendiente' | 'corriendo' | 'ok' | 'aviso' | 'error' | 'omitida' | 'bloqueada';
+  detalle: string;
+}
+
+/** De qué mes es un archivo, por las fechas de sus líneas. */
+export interface Deteccion {
+  lineas: number;
+  periodo: string | null;
+  meses: { periodo: string; lineas: number }[];
+  sin_fecha: number;
 }
 
 export interface Salida {
@@ -125,45 +174,6 @@ export interface Pagina<T> {
 }
 
 export const paginaVacia = { total: 0, por_pagina: 50, filas: [] };
-
-@Injectable({ providedIn: 'root' })
-export class Api {
-  private http = inject(HttpClient);
-  /** Contribuyentes con datos faltantes: el número de la pestaña. */
-  readonly incompletos = signal(0);
-
-  async contarIncompletos(): Promise<void> {
-    try {
-      this.incompletos.set((await this.get<Pagina<Contribuyente>>('contribuyentes', { filtro: 'incompletos' })).total);
-    } catch {
-      /* es solo un número de ayuda: el error ya lo muestra la pantalla */
-    }
-  }
-
-  get<T>(ruta: string, params: Record<string, string | number> = {}): Promise<T> {
-    return firstValueFrom(this.http.get<T>(`/api/${ruta}`, { params }));
-  }
-  post<T>(ruta: string, cuerpo: unknown = null): Promise<T> {
-    return firstValueFrom(this.http.post<T>(`/api/${ruta}`, cuerpo));
-  }
-  put<T>(ruta: string, cuerpo: unknown, params: Record<string, string> = {}): Promise<T> {
-    return firstValueFrom(this.http.put<T>(`/api/${ruta}`, cuerpo, { params }));
-  }
-  delete<T>(ruta: string): Promise<T> {
-    return firstValueFrom(this.http.delete<T>(`/api/${ruta}`));
-  }
-}
-
-/** Mensaje para mostrar, con el detalle por línea si lo hay. */
-export function explicar(error: unknown): string[] {
-  if (error instanceof HttpErrorResponse) {
-    const cuerpo = error.error;
-    if (typeof cuerpo?.detail === 'string') return [cuerpo.detail, ...(cuerpo.detalles ?? [])];
-    if (error.status === 0 || error.status >= 502) return ['No responde el backend. Fijate que siga abierto (backend\\levantar.ps1).'];
-  }
-  console.error(error);
-  return ['Algo falló. Probá de nuevo y, si sigue, mirá la ventana del backend.'];
-}
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 export const nombresMeses = MESES;

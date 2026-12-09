@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import ajustes, arciba, cuenta, planilla, procesos, servicio
+from . import ajustes, arciba, cuenta, ejecucion, planilla, procesos, servicio
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
 from .excel import armar_a_corregir, armar_excel
 
@@ -85,6 +86,8 @@ class DatosCuenta(BaseModel):
 class Ajustes(BaseModel):
     pausa_agip_s: float | None = Field(None, ge=0.5, le=60)
     representado: str | None = Field(None, max_length=120)
+    navegador_oculto: bool | None = None
+    comparar_earciba: bool | None = None
 
 
 @app.exception_handler(cuenta.CuentaInvalida)
@@ -128,10 +131,59 @@ async def ocupado(_, e: procesos.Ocupado):
     return JSONResponse({"detail": str(e)}, status_code=409)
 
 
+class Ejecutar(BaseModel):
+    # Abrir Chrome y leer e-ARCIBA para comparar (solo lee). Sin cuenta de AGIP se saltea.
+    comparar: bool = True
+
+
 @app.post("/api/periodos/{periodo_id}/procesar", status_code=202)
-def procesar(periodo_id: str, s: BD):
+def procesar(periodo_id: str, s: BD, datos: Ejecutar | None = None):
+    """La ejecución completa del período, por etapas (ver ejecucion.py). Nunca presenta."""
     servicio.buscar_periodo(s, periodo_id)
-    return procesos.iniciar(periodo_id, "Procesar el período", procesos.procesar).a_dict()
+    comparar = (datos or Ejecutar()).comparar
+    return procesos.iniciar(periodo_id, "Ejecución completa", lambda p: ejecucion.ejecutar(p, comparar)).a_dict()
+
+
+@app.get("/api/ejecuciones")
+def ejecuciones(limite: int = Query(50, ge=1, le=500)):
+    """Las últimas ejecuciones de todos los períodos."""
+    return procesos.ejecuciones(limite)
+
+
+@app.get("/api/ejecuciones/{ejecucion_id}")
+def ejecucion_por_id(ejecucion_id: str):
+    p = procesos.buscar(ejecucion_id)
+    if not p:
+        raise servicio.NoExiste("Esa ejecución no existe.")
+    return p
+
+
+# --- Evidencias de los bots (capturas de lo que vio el navegador) -------------------------
+
+
+@app.get("/api/evidencias")
+def evidencias(desde: str | None = None, hasta: str | None = None):
+    """Las capturas guardadas por los bots, de la más nueva a la más vieja (opcional: entre dos fechas ISO)."""
+    from .bots import navegador
+
+    return navegador.capturas(desde, hasta)
+
+
+@app.get("/api/evidencias/{carpeta}/{archivo}")
+def evidencia(carpeta: str, archivo: str):
+    from .bots import navegador
+
+    ruta = navegador.captura(carpeta, archivo)
+    if not ruta:
+        raise servicio.NoExiste("Esa captura no existe.")
+    return FileResponse(ruta, media_type="image/png")
+
+
+@app.post("/api/detectar-periodo")
+async def detectar_periodo(tipo: Literal["P", "R", "RP", "NC"], request: Request):
+    """De qué mes es un archivo (por las fechas de sus líneas). No guarda nada."""
+    contenido = await request.body()
+    return await run_in_threadpool(servicio.detectar_periodo, contenido, tipo)
 
 
 @app.post("/api/bots/agip/probar", status_code=202)
@@ -226,6 +278,12 @@ def crear_periodo(datos: NuevoPeriodo, s: BD):
     return {"id": servicio.crear_periodo(s, datos.anio, datos.mes)}
 
 
+@app.put("/api/periodos/{periodo_id}")
+def asegurar_periodo(periodo_id: str, s: BD):
+    """Crea el período si todavía no existe. Para la ejecución completa."""
+    return {"id": servicio.asegurar_periodo(s, periodo_id)}
+
+
 @app.get("/api/periodos/{periodo_id}")
 def periodo(periodo_id: str, s: BD):
     return servicio.resumen(s, periodo_id)
@@ -251,8 +309,30 @@ def plantilla(tipo: Literal["P", "R"]):
 
 
 @app.get("/api/periodos/{periodo_id}/problemas")
-def problemas(periodo_id: str, s: BD, pagina: Pagina = 1):
-    return paginar(servicio.evaluar(s, periodo_id).problemas, pagina)
+def problemas(
+    periodo_id: str,
+    s: BD,
+    pagina: Pagina = 1,
+    nivel: Literal["todos", "error", "aviso"] = "todos",
+    tipo: str = "todos",
+    archivo: Literal["todos", "P", "R", "NC"] = "todos",
+    buscar: str = "",
+):
+    lista = servicio.evaluar(s, periodo_id).problemas
+    buscar = buscar.strip().lower()
+    elegidos = [
+        p for p in lista
+        if (nivel == "todos" or p["nivel"] == nivel)
+        and (tipo == "todos" or p["tipo"] == tipo)
+        and (archivo == "todos" or p["archivo"] == archivo)
+        and (not buscar or buscar in f"{p['documento']} {p['comprobante']} {p['mensaje']}".lower())
+    ]
+    resultado = paginar(elegidos, pagina)
+    resultado["por_tipo"] = dict(Counter(p["tipo"] for p in lista))
+    resultado["por_nivel"] = dict(Counter(p["nivel"] for p in lista))
+    resultado["errores_por_tipo"] = dict(Counter(p["tipo"] for p in lista if p["nivel"] == "error"))
+    resultado["tipos"] = servicio.TIPOS_DE_PROBLEMA
+    return resultado
 
 
 # --- Notas de crédito ------------------------------------------------------------------
@@ -278,18 +358,29 @@ def _ver_nota(n: servicio.NotaCredito) -> dict:
 def notas(
     periodo_id: str,
     s: BD,
-    filtro: Literal["todas", "pendientes", "no_encontradas"] = "todas",
+    filtro: Literal["todas", "pendientes", "no_encontradas", "conciliadas", "parciales", "sin_conciliar"] = "todas",
     pagina: Pagina = 1,
+    buscar: str = "",
 ):
+    buscar = "".join(buscar.split()).lower()
     elegidas = [
         n
         for n in servicio.evaluar(s, periodo_id).notas
-        if filtro == "todas"
-        or (filtro == "pendientes" and n.incluida is None)
-        or (filtro == "no_encontradas" and n.estado != servicio.ENCONTRADA)
+        if (filtro == "todas"
+            or (filtro == "pendientes" and n.incluida is None)
+            or (filtro == "no_encontradas" and n.estado != servicio.ENCONTRADA)
+            or (filtro == "conciliadas" and n.estado == servicio.ENCONTRADA)
+            or (filtro == "parciales" and n.estado == servicio.CON_DIFERENCIAS)
+            or (filtro == "sin_conciliar" and n.estado == servicio.NO_ENCONTRADA))
+        and (not buscar or buscar in f"{n.registro['documento']}{n.registro['nro_nc']}{n.registro['nro_comprobante']}".lower()
+             or buscar.lstrip("0") in n.registro["nro_comprobante"].lstrip("0"))
     ]
     resultado = paginar(elegidas, pagina)
-    resultado["filas"] = [_ver_nota(n) for n in resultado["filas"]]
+    nombres = servicio.contribuyentes_de(s, {n.registro["documento"] for n in resultado["filas"]})
+    resultado["filas"] = [
+        _ver_nota(n) | {"razon_social": (nombres[n.registro["documento"]].razon_social if n.registro["documento"] in nombres else "")}
+        for n in resultado["filas"]
+    ]
     return resultado
 
 

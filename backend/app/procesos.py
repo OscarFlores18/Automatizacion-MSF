@@ -9,6 +9,7 @@ marcado como «cortado»: lo ya hecho quedó guardado y se puede volver a proces
 from __future__ import annotations
 
 import json
+import re
 import logging
 import threading
 from collections.abc import Callable
@@ -50,6 +51,9 @@ class Proceso:
     fin: str | None = None
     resultado: dict = field(default_factory=dict)
     cancelar_pedido: bool = False
+    # Las etapas de una ejecución completa: [{nombre, estado, detalle}]. Vacío en los demás procesos.
+    # estado: pendiente | corriendo | ok | aviso | error | omitida | bloqueada
+    etapas: list[dict] = field(default_factory=list)
     _evento: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def anotar(self, texto: str, nivel: str = "info") -> None:
@@ -58,8 +62,27 @@ class Proceso:
         _guardar(self)
 
     def avance(self, paso: str, actual: int, total: int) -> None:
-        self.paso, self.actual, self.total = paso, actual, total
+        # Dentro de una ejecución por etapas, el avance lo marcan las etapas (un bot que corre
+        # adentro de una etapa solo cambia el texto del paso).
+        if not self.etapas:
+            self.actual, self.total = actual, total
+        self.paso = paso
         self.anotar(paso)
+
+    def etapa(self, indice: int, estado: str, detalle: str = "") -> None:
+        """Marca una etapa. Al empezarla, pasa a ser el paso actual; el detalle va al registro."""
+        e = self.etapas[indice]
+        e["estado"] = estado
+        if detalle:
+            e["detalle"] = detalle
+        if estado == "corriendo":
+            self.paso, self.actual, self.total = e["nombre"], indice + 1, len(self.etapas)
+            self.anotar(e["nombre"])
+        elif detalle:
+            nivel = {"ok": "ok", "aviso": "aviso", "error": "error", "bloqueada": "aviso"}.get(estado, "info")
+            self.anotar(detalle, nivel)
+        else:
+            _guardar(self)
 
     def seguir(self) -> None:
         """Entre paso y paso: si pidieron cancelar, se corta acá (lo hecho queda)."""
@@ -106,22 +129,32 @@ def _correr(p: Proceso, trabajo: Callable[[Proceso], dict | None]) -> None:
     from .servicio import ErrorDeUso
 
     try:
-        p.resultado = trabajo(p) or {}
-        p.estado = p.resultado.pop("estado", "terminado")
-        p.anotar("Terminado." if p.estado == "terminado" else "Terminado con pendientes.", "ok" if p.estado == "terminado" else "aviso")
+        resultado = trabajo(p) or {}
+        estado = resultado.pop("estado", "terminado")
+        final = ("Terminado.", "ok") if estado == "terminado" else ("Terminado con pendientes.", "aviso")
+        p.resultado = resultado
     except Cancelado:
-        p.estado = "cancelado"
-        p.anotar("Cancelado. Lo que ya estaba hecho quedó guardado.", "aviso")
+        estado, final = "cancelado", ("Cancelado. Lo que ya estaba hecho quedó guardado.", "aviso")
     except ErrorDeUso as e:
-        p.estado = "error"
-        p.anotar(str(e), "error")
+        estado, final = "error", (str(e), "error")
     except Exception:
         log.exception("Falló el proceso %s", p.id)
-        p.estado = "error"
-        p.anotar("Algo falló. Probá de nuevo y, si sigue, mirá la ventana del backend.", "error")
-    finally:
-        p.fin = _ahora()
-        _guardar(p)
+        estado, final = "error", ("Algo falló. Probá de nuevo y, si sigue, mirá la ventana del backend.", "error")
+    # Primero se cierran las etapas y después cambia el estado: quien mire el proceso
+    # nunca lo ve terminado con una etapa todavía «corriendo».
+    _cortar_etapas(p.etapas, "error" if estado == "error" else "omitida")
+    p.fin = _ahora()
+    p.estado = estado
+    p.anotar(*final)
+
+
+def _cortar_etapas(etapas: list[dict], como: str) -> None:
+    """La etapa que corría queda como «como»; las que no llegaron a empezar, omitidas."""
+    for e in etapas:
+        if e["estado"] == "corriendo":
+            e["estado"] = como
+        elif e["estado"] == "pendiente":
+            e["estado"] = "omitida"
 
 
 def actual() -> Proceso | None:
@@ -150,6 +183,36 @@ def historial(periodo: str) -> list[dict]:
     return procesos
 
 
+def ejecuciones(limite: int = 20) -> list[dict]:
+    """Los últimos procesos de todos los períodos (sin los bots sueltos), del más nuevo al más viejo."""
+    if not CARPETA.is_dir():
+        return []
+    archivos = sorted(
+        (a for carpeta in CARPETA.iterdir() if carpeta.is_dir() and carpeta.name != GENERAL for a in carpeta.glob("*.json")),
+        key=lambda a: a.stem,
+        reverse=True,
+    )
+    lista = []
+    for archivo in archivos[:limite]:
+        try:
+            lista.append(json.loads(archivo.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return lista
+
+
+def buscar(proceso_id: str) -> dict | None:
+    """Un proceso guardado, de cualquier período."""
+    if not CARPETA.is_dir() or not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}_\d{6}", proceso_id):
+        return None
+    for archivo in CARPETA.glob(f"*/{proceso_id}.json"):
+        try:
+            return json.loads(archivo.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+    return None
+
+
 def marcar_cortados() -> None:
     """Al abrir la app: lo que figura corriendo se cortó al cerrarse la anterior."""
     if not CARPETA.is_dir():
@@ -161,49 +224,6 @@ def marcar_cortados() -> None:
             continue
         if datos.get("estado") == "corriendo":
             datos["estado"] = "cortado"
+            _cortar_etapas(datos.get("etapas", []), "error")
             datos["registro"].append({"hora": _ahora(), "texto": "Se cortó: la app se cerró a mitad del proceso. Lo ya hecho quedó guardado.", "nivel": "aviso"})
             archivo.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
-
-
-# --- Procesar un período -------------------------------------------------------------------
-
-
-def procesar(p: Proceso) -> dict:
-    """Etapa 1 y 2: revisar los archivos, completar los CUIT y generar el Excel y el TXT."""
-    from . import servicio
-    from .db import Sesion
-
-    with Sesion() as s:
-        p.avance("Revisar los archivos del período", 1, 3)
-        ev = servicio.evaluar(s, p.periodo)
-        if not ev.operaciones and not ev.notas:
-            raise servicio.ErrorDeUso("Todavía no hay archivos cargados en este período.")
-        p.anotar(f"{len(ev.operaciones)} {'operación' if len(ev.operaciones) == 1 else 'operaciones'} y {len(ev.notas)} {'nota' if len(ev.notas) == 1 else 'notas'} de crédito.")
-        if ev.errores:
-            p.anotar(f"{ev.errores} {'error' if ev.errores == 1 else 'errores'} en los datos.", "error")
-        if ev.pendientes:
-            p.anotar(f"{ev.pendientes} {'nota' if ev.pendientes == 1 else 'notas'} de crédito por decidir.", "aviso")
-        p.seguir()
-
-        p.avance("Completar la situación de los CUIT", 2, 3)
-        contribuyentes = servicio.contribuyentes_de(s, ev.documentos).values()
-        faltan = sum(not (c.situacion and c.inscripcion) for c in contribuyentes)
-        # La consulta automática a AGIP (etapa 2) todavía no está: falta saber qué pantalla usar.
-        if faltan:
-            p.anotar(
-                f"{faltan} CUIT sin situación. La consulta automática a AGIP todavía no está: "
-                "se completan a mano en Contribuyentes.",
-                "aviso",
-            )
-        else:
-            p.anotar("Todos los CUIT tienen su situación.", "ok")
-        p.seguir()
-
-        p.avance("Generar el Excel y el TXT", 3, 3)
-        motivo = servicio.impedimento(servicio.evaluar(s, p.periodo))
-        if motivo:
-            p.anotar(f"No se generan los archivos. {motivo}", "aviso")
-            return {"estado": "con_pendientes"}
-        carpeta = servicio.generar(s, p.periodo)
-        p.anotar(f"Archivos generados (carpeta {carpeta}).", "ok")
-        return {"carpeta": carpeta}

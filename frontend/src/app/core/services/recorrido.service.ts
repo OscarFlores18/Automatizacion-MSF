@@ -22,52 +22,59 @@ const AYUDA: PasoRecorrido = {
 
 /** El recorrido de cada pantalla (por el primer tramo de la ruta). */
 const RECORRIDOS: Record<string, PasoRecorrido[]> = {
-  periodos: [
+  'nueva-ejecucion': [
+    { objetivo: '', titulo: 'Nueva ejecución', texto: 'Desde acá se procesa cada mes de punta a punta. No hace falta crear el período antes.' },
     {
-      objetivo: '',
-      titulo: 'Períodos',
-      texto: 'Cada mes que se presenta en e-ARCIBA es un período. Acá los creás y ves cómo viene cada uno.',
+      objetivo: 'archivos',
+      titulo: 'Los archivos',
+      texto: 'Arrastrá el TXT de SAP a su cuadro (o hacé clic para elegirlo). Las notas de crédito son opcionales.',
+      puntos: ['Ves el nombre, el tamaño y cuántas líneas tiene cada uno.', 'Podés reemplazarlo o quitarlo antes de iniciar.'],
     },
-    { objetivo: 'nuevo-periodo', titulo: 'Crear un período', texto: 'Elegí el mes y el año. Viene puesto el último mes cerrado, que es el que se suele presentar.' },
-    {
-      objetivo: 'lista-periodos',
-      titulo: 'Tus períodos',
-      texto: 'Tocá un mes para abrirlo. Cada uno dice qué archivos tiene, cuánto da y qué le falta.',
-      puntos: ['Cargá también los meses anteriores: ahí se buscan los comprobantes de las notas de crédito.'],
-    },
+    { objetivo: 'periodo', titulo: 'El período', texto: 'Se completa solo con las fechas del archivo. Si no coincide o trae varios meses, te avisa: no decide sola.' },
+    { objetivo: 'resumen', titulo: 'Resumen e inicio', texto: 'Revisá qué se va a cargar y tocá «Iniciar ejecución». Después vas a Automatización a seguir cada etapa.' },
+    { objetivo: 'periodo-activo', titulo: 'El período en uso', texto: 'Conciliación, Validaciones y Hallazgos muestran el período elegido acá arriba.' },
   ],
-  periodo: [
-    { objetivo: '', titulo: 'El período, paso a paso', texto: 'Son 3 pasos: cargar los archivos, revisar lo que falta y generar los archivos para AGIP.' },
-    {
-      objetivo: 'cargar',
-      titulo: 'Cargá los archivos',
-      texto: 'Arrastrá cada archivo a su cuadro o hacé clic para elegirlo. Percepciones y retenciones van en Excel, cada una en su cuadro; las notas de crédito, en el TXT de AGIP.',
-      puntos: ['Si algo no se puede leer, te dice qué filas o líneas están mal y no cambia nada de lo cargado.', '¿Qué columnas lleva el Excel? Bajá la plantilla de cada cuadro.', 'Para reemplazar un archivo, soltá el nuevo encima.'],
-    },
-    { objetivo: 'revisar', titulo: 'Revisá', texto: 'Lo rojo impide generar; lo amarillo es para mirar. Cada botón te lleva a resolverlo.' },
-    {
-      objetivo: 'generar',
-      titulo: 'Procesá',
-      texto: 'Revisa los archivos, completa los CUIT y, si no queda nada en rojo, genera el Excel y el TXT.',
-      puntos: ['Corre en segundo plano: podés ir a otra pantalla y ver el avance arriba.', 'Un proceso a la vez. Se puede cancelar: lo ya hecho queda guardado.', 'Cada vez que genera queda una copia con fecha y hora.'],
-    },
+  conciliacion: [
+    { objetivo: '', titulo: 'Conciliación', texto: 'Cada nota de crédito contra su comprobante original. Nunca se cruza por importe.' },
     {
       objetivo: 'notas',
-      titulo: 'Notas de crédito',
-      texto: 'Las que no encontraron su comprobante las decidís vos: tildalas y elegí «Incluir» o «Excluir».',
+      titulo: 'Estados',
+      texto: 'Filtrá por estado o buscá por CUIT o número.',
+      puntos: [
+        'Conciliado: está el mismo comprobante.',
+        'Coincidencia parcial: existe, pero con otra norma o fecha.',
+        'No conciliado: el original no está en ningún período cargado.',
+        'Requiere revisión: alguien tiene que decidir si va o no en el TXT.',
+      ],
     },
   ],
+  validaciones: [
+    { objetivo: '', titulo: 'Validaciones', texto: 'Los controles que hace el sistema sobre los archivos del período.' },
+    { objetivo: 'controles', titulo: 'Cada control', texto: 'Dice qué revisa y qué encontró. «Ver detalle» muestra los primeros casos; el enlace lleva a donde se resuelve.' },
+  ],
+  automatizacion: [
+    { objetivo: '', titulo: 'Automatización', texto: 'El avance de cada ejecución y lo que hace el navegador en AGIP.' },
+    { objetivo: 'estado-bots', titulo: 'Estado', texto: 'Si está la cuenta de AGIP, si el navegador está trabajando y en qué etapa va.' },
+    { objetivo: 'seguimiento', titulo: 'Seguimiento', texto: 'Cada etapa con su resultado y el registro de lo que se hizo. Si algo falla, frena y lo muestra: no reintenta solo.' },
+    { objetivo: 'bots', titulo: 'Bots', texto: 'Solo leen: prueban el ingreso o consultan e-ARCIBA. No importan ni presentan nada.' },
+    { objetivo: 'evidencias', titulo: 'Evidencias', texto: 'Las capturas que guardó el navegador. Tocá una para verla grande.' },
+  ],
+  hallazgos: [
+    { objetivo: '', titulo: 'Hallazgos', texto: 'Todos los errores y avisos del período, con lo que conviene hacer con cada uno.' },
+    { objetivo: 'filtros', titulo: 'Filtros', texto: 'Por gravedad, tipo, archivo o buscando un CUIT o comprobante.', puntos: ['Error: impide generar el TXT.', 'Aviso: para revisar antes de presentar.'] },
+    { objetivo: 'excel', titulo: 'Excel', texto: 'Baja todo en una planilla: operaciones, notas de crédito y hallazgos.' },
+  ],
+  historial: [{ objetivo: '', titulo: 'Historial', texto: 'Cada ejecución completa que se hizo. Abrí una para ver sus archivos, hallazgos, evidencias y el registro.' }],
   configuracion: [
-    { objetivo: '', titulo: 'Configuración', texto: 'Las cuentas con las que entran los bots. No son para entrar a esta página.' },
-    { objetivo: 'secciones-config', titulo: 'Dos secciones', texto: 'Credenciales: las cuentas de cada sitio. AGIP y bots: por qué empresa operan, la pausa y los bots.' },
+    { objetivo: '', titulo: 'Configuración', texto: 'Las cuentas con las que entran los bots, cómo se comportan y lo que tienen permitido.' },
+    { objetivo: 'secciones-config', titulo: 'Secciones', texto: 'Credenciales, preferencias de automatización, navegador y permisos.' },
     {
       objetivo: 'credenciales',
       titulo: 'Credenciales',
       texto: 'Cargá la cuenta de cada sitio con «Cargar». AGIP usa la cuenta miBA: CUIL o correo y contraseña.',
       puntos: ['La clave queda en el Administrador de credenciales de Windows, no en la base.', 'La página no la vuelve a mostrar: para cambiarla, tocá «Cambiar».'],
     },
-    { objetivo: 'ajustes', titulo: 'Cómo entran a AGIP', texto: 'La empresa por la que operan los bots (Materiales San Fernando por defecto) y la pausa entre CUIT.' },
-    { objetivo: 'bots', titulo: 'Bots', texto: 'Solo leen: prueban el ingreso o consultan e-ARCIBA. No crean, no importan ni presentan nada.' },
+    { objetivo: 'ajustes', titulo: 'Preferencias', texto: 'La empresa por la que operan los bots, la pausa entre consultas y si se compara con e-ARCIBA por defecto.' },
   ],
   contribuyentes: [
     { objetivo: '', titulo: 'Contribuyentes', texto: 'Los CUIT que aparecieron en los TXT, con su situación en Ingresos Brutos.' },
@@ -97,7 +104,7 @@ export class RecorridoService {
   private espera: ReturnType<typeof setTimeout> | undefined;
 
   pantallaDe(url: string): string {
-    return url.split(/[/?#]/).filter(Boolean)[0] ?? 'periodos';
+    return url.split(/[/?#]/).filter(Boolean)[0] ?? 'nueva-ejecucion';
   }
 
   /** Al cambiar de pantalla se cierra el abierto y, si la nueva no se vio, sale el suyo. */

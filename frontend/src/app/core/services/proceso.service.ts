@@ -1,5 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Api, Proceso } from './api';
+import { Api } from './api';
+import { Proceso } from '../../shared/models/modelos';
 
 /**
  * El proceso en segundo plano (uno a la vez en toda la app). Mientras corre se
@@ -10,6 +11,8 @@ export class ProcesoService {
   private readonly api = inject(Api);
   readonly actual = signal<Proceso | null>(null);
   readonly corriendo = computed(() => this.actual()?.estado === 'corriendo');
+  /** Ya se preguntó al backend al menos una vez (para no mostrar «nada en curso» antes de saber). */
+  readonly consultado = signal(false);
   private reloj: ReturnType<typeof setTimeout> | undefined;
   /** Se avisa cuando termina (para refrescar la pantalla). */
   private readonly alTerminar = new Set<(p: Proceso) => void>();
@@ -18,8 +21,9 @@ export class ProcesoService {
     void this.consultar();
   }
 
-  async iniciar(periodo: string): Promise<void> {
-    this.actual.set(await this.api.post<Proceso>(`periodos/${periodo}/procesar`));
+  /** La ejecución completa del período. `comparar`: leer e-ARCIBA para comparar (solo lee). */
+  async iniciar(periodo: string, comparar = true): Promise<void> {
+    this.actual.set(await this.api.post<Proceso>(`periodos/${periodo}/procesar`, { comparar }));
     this.programar();
   }
 
@@ -50,6 +54,7 @@ export class ProcesoService {
       const antes = this.actual();
       const p = await this.api.get<Proceso | null>('proceso');
       this.actual.set(p);
+      this.consultado.set(true);
       if (p?.estado === 'corriendo') this.programar();
       else if (p && antes?.id === p.id && antes.estado === 'corriendo') this.alTerminar.forEach((fn) => fn(p));
     } catch {
