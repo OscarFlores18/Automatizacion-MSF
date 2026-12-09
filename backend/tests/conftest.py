@@ -43,11 +43,13 @@ def llavero():
 
 @pytest.fixture
 def api():
-    from app import servicio
+    from app import ajustes, servicio
     from app.db import Base, engine
     from app.main import app
 
     Base.metadata.drop_all(engine)
+    ajustes.ARCHIVO.unlink(missing_ok=True)  # los ajustes de otra prueba no cuentan
+    (ajustes.DATOS / "representados.json").unlink(missing_ok=True)
     servicio._cache.clear()
     with TestClient(app, base_url="http://localhost") as cliente:
         yield cliente

@@ -55,6 +55,8 @@ class Evaluacion:
     problemas: list[dict] = field(default_factory=list)
     documentos: set[str] = field(default_factory=set)
     reemplazos: int = 0
+    # Lo que vino del archivo (SAP) para cada CUIT con datos que no coinciden o sin verificar.
+    del_archivo: dict[str, dict] = field(default_factory=dict)
 
     @property
     def errores(self) -> int:
@@ -262,12 +264,15 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
     vistas: Counter[str] = Counter()
     for linea, r in filas:
         c = contribuyentes.get(r["documento"])
+        original = {"situacion": r["situacion_ib"], "inscripcion": r["inscripcion_ib"], "razon_social": r["razon_social"].strip()}
         if c and c.situacion and c.inscripcion:
             if (r["situacion_ib"], r["inscripcion_ib"]) != (c.situacion, c.inscripcion):
+                ev.del_archivo.setdefault(r["documento"], original)
                 r["situacion_ib"], r["inscripcion_ib"] = c.situacion, c.inscripcion
                 ev.reemplazos += 1
             problemas = arciba.validar_rp(r)
         else:
+            ev.del_archivo.setdefault(r["documento"], original)
             # Un solo mensaje claro en lugar de los errores de esos dos campos.
             problemas = [p for p in arciba.validar_rp(r) if p.campo not in ("situacion_ib", "inscripcion_ib")]
             problemas.append(Problema("error", "inscripcion_ib", "Falta completar el contribuyente."))
@@ -380,7 +385,8 @@ def _archivos(archivos) -> dict:
 
 def resumen(s: Session, periodo_id: str) -> dict:
     ev = evaluar(s, periodo_id)
-    contribuyentes = contribuyentes_de(s, ev.documentos).values()
+    por_documento = contribuyentes_de(s, ev.documentos)
+    contribuyentes = por_documento.values()
     archivos = s.scalars(select(Archivo).where(Archivo.periodo_id == periodo_id)).all()
     anterior = periodo_anterior(periodo_id)
     total_anterior = None
@@ -401,9 +407,11 @@ def resumen(s: Session, periodo_id: str) -> dict:
         "contribuyentes": len(ev.documentos),
         "contribuyentes_incompletos": sum(not (c.situacion and c.inscripcion) for c in contribuyentes),
         "contribuyentes_sin_verificar": sum(c.verificado is None for c in contribuyentes),
+        "clientes_a_corregir": len(clientes_a_corregir(ev, por_documento)),
         "totales": {k: str(v) for k, v in totales(ev).items()},
         "anterior": {"id": anterior, "estimado": total_anterior},
         "impedimento": impedimento(ev),
+        "generado": ultima_generacion(periodo_id),
     }
 
 
@@ -447,6 +455,51 @@ def generar(s: Session, periodo_id: str) -> str:
         for archivo, contenido in archivos.items():
             (carpeta / archivo).write_bytes(contenido)
     return nombre
+
+
+def clientes_a_corregir(ev: Evaluacion, contribuyentes: dict[str, Contribuyente]) -> list[dict]:
+    """Los CUIT cuya situación o inscripción viene mal desde SAP, con lo correcto si ya se sabe.
+
+    No se corrige nada en SAP: es el listado para que lo corrija quien carga los datos maestros.
+    """
+    filas = []
+    for documento, o in sorted(ev.del_archivo.items()):
+        c = contribuyentes.get(documento)
+        sabido = bool(c and c.situacion and c.inscripcion)
+        if sabido and o["situacion"] == c.situacion and c.situacion != arciba.LOCAL:
+            # Convenio va con el CUIT y No inscripto con ceros: es el formato del TXT, no un
+            # error de SAP (SAP guarda bien el número de IIBB de Convenio).
+            continue
+        if not sabido:
+            motivo = "Falta verificarlo en AGIP."
+            if o["situacion"] == arciba.LOCAL and arciba.es_numero_convenio(o["inscripcion"]):
+                motivo = "Figura Local con un número de Convenio (900…). Falta verificarlo en AGIP."
+        elif o["situacion"] != c.situacion:
+            motivo = f"Figura {arciba.SITUACIONES.get(o['situacion'], o['situacion'] or 'sin situación')} y es {arciba.SITUACIONES[c.situacion]}."
+        else:
+            motivo = "El número de inscripción no es el correcto."
+        if sabido and not c.verificado:
+            motivo += " Corregido por regla: falta confirmarlo en AGIP."
+        filas.append({
+            "documento": documento,
+            "razon_social": (c.razon_social if c else "") or o["razon_social"],
+            "situacion": o["situacion"],
+            "inscripcion": o["inscripcion"],
+            "situacion_correcta": c.situacion if sabido else None,
+            "inscripcion_correcta": c.inscripcion if sabido else None,
+            "motivo": motivo,
+        })
+    return filas
+
+
+def ultima_generacion(periodo_id: str) -> str | None:
+    """Cuándo se generaron por última vez los TXT del período (ISO), o None."""
+    for salida in listar_salidas(periodo_id):
+        try:
+            return datetime.strptime(salida["carpeta"], "%Y-%m-%d_%H%M%S").isoformat()
+        except ValueError:
+            continue
+    return None
 
 
 def listar_salidas(periodo_id: str) -> list[dict]:

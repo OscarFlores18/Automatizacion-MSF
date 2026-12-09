@@ -65,6 +65,7 @@ LARGOS = {tipo: sum(largo for _, largo in campos) for tipo, campos in DISENOS.it
 LARGO_MINIMO = {"RP": 215, "NC": LARGOS["NC"]}
 
 LOCAL, CONVENIO, NO_INSCRIPTO, REG_SIMPLIFICADO = "1", "2", "4", "5"
+SITUACIONES = {LOCAL: "Local", CONVENIO: "Convenio Multilateral", NO_INSCRIPTO: "No inscripto", REG_SIMPLIFICADO: "Reg. Simplificado"}
 FIN_REG_SIMPLIFICADO = date(2019, 12, 31)
 NORMAS_SIN_ALICUOTA = {"028", "029"}
 COMPROBANTES = {

@@ -145,3 +145,30 @@ def test_seguridad_local(api):
 
 def test_periodo_inexistente(api):
     assert api.get("/api/periodos/2030-01").status_code == 404
+
+
+def test_clientes_a_corregir_en_sap(api):
+    """El listado para San Fernando: lo que vino mal de SAP y lo correcto, sin tocar nada en SAP."""
+    url = crear(api)
+    subir(
+        api, url, "RP",
+        rp(situacion_ib="1", inscripcion_ib="90012345678"),  # Local con número de Convenio
+        rp(documento=CUIT_LOCAL, situacion_ib="1", inscripcion_ib="0" * 11, nro_comprobante="5".zfill(16)),  # número raro
+        rp(documento=CUIT_OTRO, situacion_ib="4", inscripcion_ib="12345678901", nro_comprobante="6".zfill(16)),  # formato, no error de SAP
+    )
+    assert api.get(url).json()["clientes_a_corregir"] == 2
+
+    def filas():
+        hoja = load_workbook(BytesIO(api.get(f"{url}/clientes-a-corregir").content))["Para corregir en SAP"]
+        return {f[0]: f for f in hoja.iter_rows(min_row=2, values_only=True)}
+
+    antes = filas()
+    assert set(antes) == {CUIT_CM, CUIT_LOCAL}
+    assert antes[CUIT_CM][2:6] == ("Local", "90012345678", "Convenio Multilateral", CUIT_CM)
+    assert "Figura Local y es Convenio Multilateral" in antes[CUIT_CM][6] and "falta confirmarlo" in antes[CUIT_CM][6]
+    assert antes[CUIT_LOCAL][4] is None and antes[CUIT_LOCAL][6] == "Falta verificarlo en AGIP."
+
+    api.put(f"/api/contribuyentes/{CUIT_LOCAL}", json={"situacion": "1", "inscripcion": "12345678-90"})
+    despues = filas()
+    assert despues[CUIT_LOCAL][4:7] == ("Local", "01234567890", "El número de inscripción no es el correcto.")
+    assert "Para corregir en SAP" in load_workbook(BytesIO(api.get(f"{url}/excel").content)).sheetnames

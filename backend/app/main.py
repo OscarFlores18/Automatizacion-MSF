@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -14,9 +16,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import arciba, cuenta, planilla, servicio
+from . import ajustes, arciba, cuenta, planilla, procesos, servicio
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
-from .excel import armar_excel
+from .excel import armar_a_corregir, armar_excel
 
 LOCALES = ["localhost", "127.0.0.1"]
 POR_PAGINA = 50
@@ -26,6 +28,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 @asynccontextmanager
 async def inicio(_: FastAPI):
     crear_tablas()
+    procesos.marcar_cortados()
     yield
 
 
@@ -71,12 +74,17 @@ def salud():
     return {"ok": True}
 
 
-# --- Cuenta de AGIP (para el bot) -------------------------------------------------------
+# --- Configuración: credenciales (para los bots) y ajustes ------------------------------
 
 
 class DatosCuenta(BaseModel):
-    cuit: str = Field(max_length=20)
+    usuario: str = Field(max_length=100)
     clave: str = Field(max_length=200)
+
+
+class Ajustes(BaseModel):
+    pausa_agip_s: float | None = Field(None, ge=0.5, le=60)
+    representado: str | None = Field(None, max_length=120)
 
 
 @app.exception_handler(cuenta.CuentaInvalida)
@@ -84,19 +92,119 @@ async def cuenta_invalida(_, e: cuenta.CuentaInvalida):
     return JSONResponse({"detail": str(e)}, status_code=409)
 
 
-@app.get("/api/cuenta")
-def ver_cuenta():
-    return cuenta.estado()
+@app.get("/api/credenciales")
+def credenciales():
+    return cuenta.todas()
 
 
-@app.put("/api/cuenta")
-def guardar_cuenta(datos: DatosCuenta):
-    return cuenta.guardar(datos.cuit, datos.clave)
+@app.put("/api/credenciales/{sistema}")
+def guardar_credencial(sistema: str, datos: DatosCuenta):
+    return cuenta.guardar(sistema, datos.usuario, datos.clave)
 
 
-@app.delete("/api/cuenta")
-def borrar_cuenta():
-    return cuenta.borrar()
+@app.delete("/api/credenciales/{sistema}")
+def borrar_credencial(sistema: str):
+    return cuenta.borrar(sistema)
+
+
+@app.get("/api/ajustes")
+def ver_ajustes():
+    return ajustes.leer()
+
+
+@app.put("/api/ajustes")
+def guardar_ajustes(datos: Ajustes):
+    cambios = datos.model_dump(exclude_none=True)
+    if "representado" in cambios:
+        cambios["representado"] = " ".join(cambios["representado"].split())
+    return ajustes.guardar(cambios)
+
+
+# --- Procesos en segundo plano (uno a la vez) -------------------------------------------
+
+
+@app.exception_handler(procesos.Ocupado)
+async def ocupado(_, e: procesos.Ocupado):
+    return JSONResponse({"detail": str(e)}, status_code=409)
+
+
+@app.post("/api/periodos/{periodo_id}/procesar", status_code=202)
+def procesar(periodo_id: str, s: BD):
+    servicio.buscar_periodo(s, periodo_id)
+    return procesos.iniciar(periodo_id, "Procesar el período", procesos.procesar).a_dict()
+
+
+@app.post("/api/bots/agip/probar", status_code=202)
+def probar_agip():
+    """Abre Chrome, entra a AGIP con la cuenta miBA y guarda una captura. No toca nada más."""
+    from .bots import miba
+
+    if not cuenta.leer("agip"):
+        raise servicio.ErrorDeUso("Falta la cuenta miBA de AGIP: cargala en Configuración.")
+    return procesos.iniciar(procesos.GENERAL, "Probar el ingreso a AGIP", miba.probar_ingreso).a_dict()
+
+
+@app.post("/api/bots/earciba/consultar", status_code=202)
+def consultar_earciba():
+    """Lee las DDJJ de e-ARCIBA (estado y totales). Solo lee: no crea, no importa, no presenta."""
+    from .bots import earciba
+
+    if not cuenta.leer("agip"):
+        raise servicio.ErrorDeUso("Falta la cuenta miBA de AGIP: cargala en Configuración.")
+    return procesos.iniciar(procesos.GENERAL, "Consultar e-ARCIBA", earciba.consultar).a_dict()
+
+
+@app.get("/api/periodos/{periodo_id}/earciba")
+def periodo_en_earciba(periodo_id: str, s: BD):
+    """Lo presentado en e-ARCIBA para el período (según la última consulta) contra lo nuestro."""
+    from .bots import earciba
+
+    ev = servicio.evaluar(s, periodo_id)
+    t = servicio.totales(ev)
+    incluidas = [n for n in ev.notas if n.incluida]
+    ddjj, consultado = earciba.del_periodo(periodo_id)
+    return {
+        "consultado": consultado,
+        "ddjj": ddjj,
+        "nuestro": {
+            "operaciones": len(ev.operaciones),
+            "importe_operaciones": t["percepciones"] + t["retenciones"],
+            "notas": len(incluidas),
+            "importe_notas": t["notas_incluidas"],
+            "a_pagar": t["estimado"],
+        },
+    }
+
+
+@app.get("/api/representados")
+def ver_representados():
+    """A quiénes puede representar la cuenta miBA (los lee el bot al entrar)."""
+    from .bots import miba
+
+    return miba.representados()
+
+
+@app.get("/api/bots/procesos")
+def procesos_de_bots():
+    return procesos.historial(procesos.GENERAL)
+
+
+@app.get("/api/proceso")
+def proceso_actual():
+    p = procesos.actual()
+    return p.a_dict() if p else None
+
+
+@app.post("/api/proceso/cancelar")
+def cancelar_proceso():
+    p = procesos.cancelar()
+    return p.a_dict() if p else None
+
+
+@app.get("/api/periodos/{periodo_id}/procesos")
+def historial_procesos(periodo_id: str, s: BD):
+    servicio.buscar_periodo(s, periodo_id)
+    return procesos.historial(periodo_id)
 
 
 # --- Períodos ------------------------------------------------------------------------
@@ -244,6 +352,15 @@ def excel(periodo_id: str, s: BD):
     return Response(contenido, media_type=XLSX, headers={"Content-Disposition": nombre})
 
 
+@app.get("/api/periodos/{periodo_id}/clientes-a-corregir")
+def clientes_a_corregir(periodo_id: str, s: BD):
+    """El listado para que San Fernando corrija sus datos maestros en SAP (nosotros no los tocamos)."""
+    ev = servicio.evaluar(s, periodo_id)
+    filas = servicio.clientes_a_corregir(ev, servicio.contribuyentes_de(s, ev.documentos))
+    nombre = f'attachment; filename="Clientes_a_corregir_{periodo_id}.xlsx"'
+    return Response(armar_a_corregir(filas), media_type=XLSX, headers={"Content-Disposition": nombre})
+
+
 @app.post("/api/periodos/{periodo_id}/generar", status_code=201)
 def generar(periodo_id: str, s: BD):
     return {"carpeta": servicio.generar(s, periodo_id)}
@@ -262,3 +379,21 @@ def descargar(periodo_id: str, carpeta: str, archivo: str, s: BD):
     if not any(x["carpeta"] == carpeta and archivo in x["archivos"] for x in servicio.listar_salidas(periodo_id)):
         raise servicio.NoExiste("Ese archivo no existe.")
     return FileResponse(servicio.carpeta_salidas(periodo_id) / carpeta / archivo, filename=archivo)
+
+
+# --- Página (solo en la app de escritorio) ------------------------------------------------------
+# desktop.py sirve el build de Angular desde acá, en la misma dirección que la API.
+# En desarrollo la página la sirve `ng serve` y esto no se activa.
+_PAGINA = os.environ.get("ARCIBA_PAGINA")
+if _PAGINA:
+    _raiz_pagina = Path(_PAGINA).resolve()
+
+    @app.get("/{ruta:path}", include_in_schema=False)
+    def pagina(ruta: str):
+        if ruta.startswith("api/"):
+            raise servicio.NoExiste("Esa dirección de la API no existe.")
+        archivo = (_raiz_pagina / ruta).resolve()
+        if ruta and archivo.is_file() and archivo.is_relative_to(_raiz_pagina):
+            return FileResponse(archivo)
+        # Las rutas de Angular (/periodo/2026-10, /contribuyentes) son la misma página.
+        return FileResponse(_raiz_pagina / "index.html", headers={"Cache-Control": "no-cache"})

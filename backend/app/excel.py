@@ -13,7 +13,7 @@ from openpyxl.utils import get_column_letter
 
 from . import arciba
 from .db import Contribuyente
-from .servicio import ENCONTRADA, Evaluacion, totales
+from .servicio import ENCONTRADA, Evaluacion, clientes_a_corregir, totales
 
 AMARILLO = PatternFill("solid", fgColor="FFF2CC")
 NARANJA = PatternFill("solid", fgColor="F8CBAD")
@@ -22,7 +22,7 @@ FILAS_POR_HOJA = 1_000_000  # el tope de Excel es 1.048.576
 IMPORTES = {"monto_comprobante", "otros_conceptos", "iva", "monto_sujeto", "alicuota",
             "practicada", "total", "monto_nc", "a_deducir"}
 ARCHIVOS = {"P": "Percepciones", "R": "Retenciones", "NC": "Notas de crédito"}
-SITUACIONES = {"1": "Local", "2": "Convenio Multilateral", "4": "No inscripto", "5": "Reg. Simplificado"}
+SITUACIONES = arciba.SITUACIONES
 
 
 def _celda(hoja, valor, relleno=None):
@@ -115,10 +115,34 @@ def armar_excel(periodo_id: str, ev: Evaluacion, contribuyentes: dict[str, Contr
         for c in sorted(contribuyentes.values(), key=lambda c: c.documento)
     ))
 
+    _hoja_a_corregir(libro, clientes_a_corregir(ev, contribuyentes))
+
     _hoja(libro, "Errores y avisos", ["Nivel", "Archivo", "Línea", "Documento", "Campo", "Mensaje"], (
         ([p["nivel"].capitalize(), ARCHIVOS.get(p["archivo"], p["archivo"]), p["linea"], p["documento"], _titulo(p["campo"]), p["mensaje"]], None)
         for p in ev.problemas
     ))
+    salida = BytesIO()
+    libro.save(salida)
+    return salida.getvalue()
+
+
+def _hoja_a_corregir(libro: Workbook, filas: list[dict]) -> None:
+    """Lo que hay que corregir en los datos maestros de SAP (lo corrige San Fernando, no nosotros)."""
+    _hoja(libro, "Para corregir en SAP", [
+        "CUIT", "Razón social", "Situación en SAP", "N.º inscripción en SAP",
+        "Situación correcta", "N.º inscripción correcto", "Motivo",
+    ], (
+        ([f["documento"], f["razon_social"], SITUACIONES.get(f["situacion"], f["situacion"]), f["inscripcion"],
+          SITUACIONES.get(f["situacion_correcta"] or "", ""), f["inscripcion_correcta"] or "", f["motivo"]],
+         NARANJA if f["situacion_correcta"] is None else None)
+        for f in filas
+    ))
+
+
+def armar_a_corregir(filas: list[dict]) -> bytes:
+    """Un Excel solo con los clientes a corregir, para mandar al sector de datos maestros."""
+    libro = Workbook(write_only=True)
+    _hoja_a_corregir(libro, filas)
     salida = BytesIO()
     libro.save(salida)
     return salida.getvalue()
