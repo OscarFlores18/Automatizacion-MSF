@@ -9,3 +9,4 @@ backend/datos/
 muestras/
 salidas/
 *.log
+build/
