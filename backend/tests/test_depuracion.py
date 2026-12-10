@@ -268,3 +268,14 @@ def test_excel_de_cada_paso_y_vista_previa(api):
     # Clasificación: lo corregido en verde y el 1 sin buscar en celeste.
     v = api.get(f"{url}/depuracion/excel/clasificacion/vista").json()["hojas"][1]
     assert v["total"] == 6 and v["colores"] == {"celeste": 1, "verde": 2}
+
+    # Archivos finales: el Excel es solo el del TXT final, el mismo que se baja.
+    libro = load_workbook(BytesIO(api.get(f"{url}/depuracion/excel/archivos").content))
+    assert libro.sheetnames == ["TXT final"]
+    hojas = api.get(f"{url}/depuracion/excel/archivos/vista").json()["hojas"]
+    assert [h["hoja"] for h in hojas] == ["TXT final"] and hojas[0]["colores"] == {"celeste": 1, "verde": 2}
+
+    # Y el TXT final tal cual se baja, línea por línea.
+    txt = api.get(f"{url}/depuracion/archivo/txt").content.decode("utf-8").splitlines()
+    vista_txt = api.get(f"{url}/depuracion/txt-final-vista").json()["archivos"]
+    assert vista_txt[0]["tipo"] == "RP" and vista_txt[0]["lineas"] == txt and len(txt) == hojas[0]["total"] - 1

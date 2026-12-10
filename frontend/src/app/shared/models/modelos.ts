@@ -404,6 +404,9 @@ export interface FilaExcel { n: number; celdas: CeldaExcel[] }
 /** El Excel de un paso: sus hojas («Libro Mayor» y «TXT»), enteras. */
 export interface LibroExcel { nombre: string; hojas: VistaExcel[] }
 
+/** El TXT final tal cual se baja, línea por línea (RP y, si hay, NC). */
+export interface TxtFinalVista { archivos: { tipo: 'RP' | 'NC'; nombre: string; lineas: string[]; largo: number }[] }
+
 export interface VistaExcel {
   hoja: string;
   letras: string[];

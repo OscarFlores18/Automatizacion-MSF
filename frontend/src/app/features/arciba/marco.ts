@@ -36,7 +36,8 @@ import { VistaExcelArciba } from './vista-excel';
         <p class="m-0">{{ motivo }}</p>
         @if (falta(); as f) { <a class="mf-btn" [routerLink]="f.ruta">Ir a {{ f.nombre }}</a> }</div></section>
     } @else {
-      @if (paso().revision; as r) { <app-arciba-vista-excel [paso]="r" /> }
+      @if (paso().revision; as r) { @if (r !== 'archivos') { <app-arciba-vista-excel [paso]="r" /> } }
+      <ng-content select="[arriba]" />
       @if (paso().revision) {
         @if (estado(); as e) {
           <section class="mf-panel am-ok" [class.hecho]="e.vigente" [class.vencido]="e.ok && !e.vigente" aria-live="polite">
@@ -49,7 +50,7 @@ import { VistaExcelArciba } from './vista-excel';
             } @else {
               <p>
                 @if (e.ok) { <b>Cambió algo después del OK.</b> Revisalo de nuevo y volvé a dar el OK. }
-                @else { <b>¿Revisaste este paso?</b> Mirá lo de abajo y la vista previa del Excel (el ojo). Con el OK se habilita {{ siguiente()?.nombre }}. }
+                @else { <b>¿Revisaste este paso?</b> Mirá lo de abajo y las vistas previas (el ojo). Con el OK se habilita {{ siguiente()?.nombre }}. }
               </p>
               <button type="button" class="mf-btn" [disabled]="trabajando()" (click)="ok()">
                 <app-icono nombre="ok" [tamano]="16" /> OK, está revisado{{ siguiente() ? ': seguir a ' + siguiente()!.nombre : '' }}

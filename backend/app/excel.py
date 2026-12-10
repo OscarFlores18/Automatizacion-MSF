@@ -386,8 +386,12 @@ def excel_mayor_paso(paso: str, contenido: bytes, dep: dict) -> bytes:
 
 
 def excel_paso(paso: str, contenido_mayor: bytes, dep: dict) -> bytes:
-    """El Excel de cada paso, en un solo libro: la hoja «Libro Mayor» (con sus colores) y la hoja «TXT»."""
+    """El Excel de cada paso, en un solo libro: la hoja «Libro Mayor» (con sus colores) y la hoja «TXT».
+    En Archivos finales es el Excel del TXT final y nada más: las mismas líneas que el TXT que se sube."""
     from openpyxl import load_workbook
+
+    if paso == "archivos":
+        return excel_txt_paso(paso, dep)
 
     libro = load_workbook(BytesIO(excel_mayor_paso(paso, contenido_mayor, dep)))
     mayor = libro.worksheets[0]

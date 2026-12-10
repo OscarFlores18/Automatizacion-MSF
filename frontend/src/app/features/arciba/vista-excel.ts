@@ -41,7 +41,7 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
   `,
   template: `
     <section class="mf-panel vx-barra" aria-label="Excel de este paso">
-      <p><b>Excel hasta este paso</b> <span class="mf-sub">· hoja «Libro Mayor» con colores y hoja «TXT». Son copias: los originales no se tocan.</span></p>
+      <p><b>{{ titulo() }}</b> <span class="mf-sub">· {{ detalle() }}</span></p>
       <div class="flex flex-wrap gap-2">
         <button type="button" class="mf-btn vx-ojo" (click)="abrir()" title="Ver la vista previa del Excel">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -99,10 +99,12 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
 export class VistaExcelArciba {
   protected readonly s = inject(ArcibaService);
   readonly paso = input.required<PasoRevision>();
+  readonly titulo = input('Excel hasta este paso');
+  readonly detalle = input('hoja «Libro Mayor» con colores y hoja «TXT». Son copias: los originales no se tocan.');
   protected readonly abierto = signal(false);
   protected readonly hoja = signal(0);
   protected readonly libro = signal<LibroExcel | null>(null);
-  protected readonly hojas = computed(() => this.libro()?.hojas.map((h) => h.hoja) ?? ['Libro Mayor', 'TXT']);
+  protected readonly hojas = computed(() => this.libro()?.hojas.map((h) => h.hoja) ?? []);
   protected readonly vista = computed(() => this.libro()?.hojas[this.hoja()] ?? null);
   protected readonly cargando = signal(false);
   protected readonly error = signal('');

@@ -1,12 +1,14 @@
 import { DecimalPipe } from '@angular/common';
-import { Component, inject } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { Icono } from '../../shared/components/icono';
 import { ArcibaService } from './arciba.service';
 import { ArcibaMarco } from './marco';
+import { VistaExcelArciba } from './vista-excel';
+import { VistaTxtArciba } from './vista-txt';
 
 /** Paso 5: los archivos que salen de la depuración, cada uno por separado. */
 @Component({
-  imports: [ArcibaMarco, DecimalPipe, Icono],
+  imports: [ArcibaMarco, DecimalPipe, Icono, VistaExcelArciba, VistaTxtArciba],
   styles: `
     .ar-grilla { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
     .ar-card { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--color-borde); border-radius: 10px; background: #fff; }
@@ -14,9 +16,33 @@ import { ArcibaMarco } from './marco';
     .ar-card p { flex: 1; margin: 0; color: var(--color-tenue); font-size: 0.86rem; }
     .ar-card .mf-btn { align-self: flex-start; }
     .ar-card.principal { border-color: #9fd8b4; background: #f5fbf7; }
+    .ar-arriba { display: contents; }
+    .ar-aviso { border-left: 4px solid var(--color-aviso, #d97706); background: #fff8eb; }
+    .ar-aviso p { margin: 0; }
+    .ar-aviso ul { margin: 6px 0 0; padding-left: 20px; }
   `,
   template: `
     <app-arciba-marco ruta="/arciba/archivos">
+      @if (s.datos(); as d) {
+        <div arriba class="ar-arriba">
+          <section class="mf-panel ar-aviso" role="note">
+            <p><b>Atención: estos archivos ya no son iguales al TXT de SAP.</b> Se modificaron la clasificación y las notas de crédito:</p>
+            <ul>
+              <li><b>Clasificación:</b> {{ d.cambiadas | number }} líneas con la categoría o el código corregidos (en verde en el Excel).</li>
+              <li><b>Notas de crédito:</b> se sacaron {{ amarillas() | number }} líneas en amarillo (se neutralizaban entre sí)@if (naranjas()) { y {{ naranjas() | number }} en naranja ({{ d.totales.sacado_naranja | number: '1.2-2' }})}.
+                @if (d.notas_no_encontradas.cantidad) {
+                  Las {{ d.notas_no_encontradas.cantidad | number }} notas en naranja del Libro Mayor ({{ d.notas_no_encontradas.total | number: '1.2-2' }})
+                  @if (d.descuento.estado !== 'nada_que_descontar') { se descuentan de {{ d.cliente }}: van {{ d.descuento.suma_elegidas | number: '1.2-2' }}. }
+                }
+              </li>
+            </ul>
+            <p class="mf-sub mt-1">Quedan {{ d.totales.lineas_rp | number }} líneas · {{ d.totales.final_rp | number: '1.2-2' }}. El TXT de SAP y el Libro Mayor que cargaste no se tocan.</p>
+          </section>
+          <app-arciba-vista-txt />
+          <app-arciba-vista-excel paso="archivos" titulo="TXT final en Excel"
+            detalle="las mismas líneas que el TXT final, en columnas: lo corregido en verde y lo que falta buscar en AGIP en celeste." />
+        </div>
+      }
       @if (s.datos(); as d) {
         <p class="mf-ayuda m-0"><b>El TXT de SAP y el Libro Mayor que cargaste nunca se modifican.</b> Estos son archivos nuevos, armados en el momento con lo que se ve en
           Conciliación y Clasificación. El TXT final se arma campo por campo en el formato de AGIP (posiciones, ceros adelante, decimales y espacios); no es una exportación del Excel.</p>
@@ -38,9 +64,9 @@ import { ArcibaMarco } from './marco';
             </div>
           }
           <div class="ar-card">
-            <h3>Excel final del TXT</h3>
-            <p>Las mismas líneas que el TXT final, en columnas, con categorías y códigos corregidos, las correcciones 1-2-4 y lo que falta verificar en AGIP.</p>
-            <a class="mf-btn mf-btn-suave" [href]="s.archivo('excel_final')"><app-icono nombre="descargar" [tamano]="16" /> Bajar Excel</a>
+            <h3>TXT final en Excel</h3>
+            <p>Las mismas líneas que el TXT final, en columnas: lo corregido en verde y lo que falta buscar en AGIP en celeste.</p>
+            <a class="mf-btn mf-btn-suave" [href]="s.excel('archivos')"><app-icono nombre="descargar" [tamano]="16" /> Bajar Excel</a>
           </div>
           <div class="ar-card">
             <h3>Excel de movimientos eliminados</h3>
@@ -59,4 +85,6 @@ import { ArcibaMarco } from './marco';
 })
 export class ArchivosArciba {
   protected readonly s = inject(ArcibaService);
+  protected readonly naranjas = computed(() => this.s.datos()?.eliminadas.filter((e) => e.color === 'naranja').length ?? 0);
+  protected readonly amarillas = computed(() => this.s.datos()?.eliminadas.filter((e) => e.color === 'amarillo').length ?? 0);
 }

@@ -620,7 +620,22 @@ def vista_excel_de_paso(periodo_id: str, paso: PasoRevision, s: BD):
     from .excel import vista_excel
 
     contenido, nombre, datos = _excel_de_paso(s, periodo_id, paso)
-    return {"nombre": nombre, "hojas": vista_excel(contenido, [datos.get("fila_titulos_mayor") or 1, 1])}
+    titulos = [1] if paso == "archivos" else [datos.get("fila_titulos_mayor") or 1, 1]
+    return {"nombre": nombre, "hojas": vista_excel(contenido, titulos)}
+
+
+@app.get("/api/periodos/{periodo_id}/depuracion/txt-final-vista")
+def vista_txt_final(periodo_id: str, s: BD):
+    """La vista previa del TXT final tal cual se baja: línea por línea, en el orden del archivo."""
+    datos = servicio.depurar(s, periodo_id)
+    archivos = []
+    for tipo, clave, nombre in (("RP", "final_rp", f"ARCIBA_RP_{periodo_id}_final.txt"), ("NC", "final_nc", f"ARCIBA_NC_{periodo_id}_final.txt")):
+        if tipo == "NC" and not datos[clave]:
+            continue
+        texto = arciba.armar_archivo([r for _, r in datos[clave]], tipo).decode("utf-8")
+        lineas = texto.splitlines()
+        archivos.append({"tipo": tipo, "nombre": nombre, "lineas": lineas, "largo": max(map(len, lineas), default=0)})
+    return {"archivos": archivos}
 
 
 @app.post("/api/periodos/{periodo_id}/depuracion/aprobar")

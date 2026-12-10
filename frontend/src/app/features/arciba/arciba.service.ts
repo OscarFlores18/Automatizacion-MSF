@@ -2,7 +2,7 @@ import { Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { Api, explicar } from '../../core/services/api';
 import { PeriodoActivoService } from '../../core/services/periodo-activo.service';
 import { ToastService } from '../../core/services/toast.service';
-import { LibroExcel, PasoRevision, VistaDepuracion } from '../../shared/models/modelos';
+import { LibroExcel, PasoRevision, TxtFinalVista, VistaDepuracion } from '../../shared/models/modelos';
 import { PASOS_ARCIBA } from './pasos';
 
 export type VerMayor = 'mes' | 'amarillo' | 'naranja' | 'quedan' | 'todos';
@@ -154,6 +154,11 @@ export class ArcibaService {
   /** El Excel del paso entero, con sus dos hojas, para la vista previa. */
   vistaExcel(paso: PasoRevision): Promise<LibroExcel> {
     return this.api.get<LibroExcel>(`${this.base}/depuracion/excel/${paso}/vista`);
+  }
+
+  /** El TXT final tal cual se baja, para la vista previa. */
+  vistaTxt(): Promise<TxtFinalVista> {
+    return this.api.get<TxtFinalVista>(`${this.base}/depuracion/txt-final-vista`);
   }
 
   /** El bot busca en AGIP los CUIT de los 1. Con ensayo entra y no toca nada. */
