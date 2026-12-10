@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import ajustes, arciba, cuenta, ejecucion, planilla, procesos, retenciones, servicio
+from . import ajustes, arciba, cuenta, ejecucion, percepciones, planilla, procesos, retenciones, servicio
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
 from .excel import armar_a_corregir, armar_excel
 
@@ -90,6 +90,7 @@ class Ajustes(BaseModel):
     navegador_oculto: bool | None = None
     comparar_earciba: bool | None = None
     cuit_agente_arba: str | None = Field(None, max_length=20)
+    alicuotas_percepcion_arba: str | None = Field(None, max_length=1000)
 
 
 @app.exception_handler(cuenta.CuentaInvalida)
@@ -127,6 +128,9 @@ def guardar_ajustes(datos: Ajustes):
         if cuit and not arciba.cuit_valido(cuit):
             raise servicio.ErrorDeUso("El CUIT del agente de ARBA no es válido: revisá los 11 números.")
         cambios["cuit_agente_arba"] = cuit
+    if "alicuotas_percepcion_arba" in cambios:
+        lista = percepciones.alicuotas(cambios["alicuotas_percepcion_arba"])
+        cambios["alicuotas_percepcion_arba"] = " ".join(f"{a}".replace(".", ",") for a in lista)
     return ajustes.guardar(cambios)
 
 
@@ -174,6 +178,59 @@ def listar_retenciones():
 @app.get("/api/retenciones/{periodo}/{carpeta}/{archivo}")
 def descargar_retencion(periodo: str, carpeta: str, archivo: str):
     camino = retenciones.ruta(periodo, carpeta, archivo)
+    if not camino:
+        raise servicio.NoExiste("Ese archivo no existe.")
+    return FileResponse(camino, filename=archivo)
+
+
+# --- Percepciones de ARBA (actividad 7) ------------------------------------------------------------
+
+
+@app.post("/api/percepciones/revisar")
+async def revisar_percepciones(request: Request):
+    """Lee el TXT, controla cada línea con el diseño de ARBA y calcula las alícuotas. No guarda nada."""
+    cuerpo = await request.body()
+    return await run_in_threadpool(percepciones.revisar, cuerpo, ajustes.leer()["alicuotas_percepcion_arba"])
+
+
+class FilasPercepciones(BaseModel):
+    filas: list[dict] = Field(max_length=100_000)
+    periodo: str | None = Field(None, pattern=r"^\d{7}$")
+
+
+@app.post("/api/percepciones/validar")
+def validar_percepciones(datos: FilasPercepciones):
+    """Las observaciones de cada fila, mientras se edita en la página."""
+    return percepciones.validar(datos.filas, datos.periodo, ajustes.leer()["alicuotas_percepcion_arba"])
+
+
+class GenerarPercepciones(BaseModel):
+    original: str = Field(max_length=50_000_000)
+    filas: list[dict] | None = Field(None, max_length=100_000)
+
+
+@app.post("/api/percepciones", status_code=201)
+def generar_percepciones(
+    datos: GenerarPercepciones,
+    nombre: str = Query(max_length=200),
+    periodo: str = Query(pattern=r"^\d{7}$"),
+    actividad: str = Query("P7", pattern=r"^[PD]7$"),
+    lote: int = Query(1, ge=1, le=99),
+):
+    """Guarda el original, el TXT con el nombre de ARBA, los ZIP (con y sin hash) y el Excel."""
+    a = ajustes.leer()
+    return percepciones.generar(datos.original.encode("utf-8"), nombre, a["cuit_agente_arba"], periodo, actividad, lote,
+                                datos.filas, a["alicuotas_percepcion_arba"])
+
+
+@app.get("/api/percepciones")
+def listar_percepciones():
+    return percepciones.listar()
+
+
+@app.get("/api/percepciones/{periodo}/{carpeta}/{archivo}")
+def descargar_percepcion(periodo: str, carpeta: str, archivo: str):
+    camino = percepciones.ruta(periodo, carpeta, archivo)
     if not camino:
         raise servicio.NoExiste("Ese archivo no existe.")
     return FileResponse(camino, filename=archivo)

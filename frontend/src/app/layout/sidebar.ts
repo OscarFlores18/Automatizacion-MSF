@@ -26,7 +26,7 @@ const GRUPOS: Grupo[] = [
     secciones: [
       { ruta: '/nueva-ejecucion', nombre: 'ARCIBA', icono: 'subir', ayuda: 'AGIP · percepciones, retenciones y notas de crédito del mes' },
       { ruta: '/retenciones', nombre: 'ARBA Retenciones', icono: 'planilla', ayuda: 'ARBA · retenciones quincenales: Excel, TXT y ZIP' },
-      { ruta: '/arba-percepciones', nombre: 'ARBA Percepciones', icono: 'planilla', ayuda: 'Próximamente', proximamente: true },
+      { ruta: '/percepciones', nombre: 'ARBA Percepciones', icono: 'planilla', ayuda: 'ARBA · percepciones (actividad 7): alícuotas, TXT y ZIP con hash' },
       { ruta: '/debito-credito', nombre: 'Débito y Crédito', icono: 'conciliacion', ayuda: 'Próximamente · ARCA, ESBA Florida', proximamente: true },
     ],
   },

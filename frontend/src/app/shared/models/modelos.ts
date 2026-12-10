@@ -83,6 +83,8 @@ export interface Ajustes {
   comparar_earciba: boolean;
   /** CUIT de Materiales San Fernando como agente de ARBA (va en el nombre del lote). */
   cuit_agente_arba: string;
+  /** Alícuotas de percepción que acepta ARBA, separadas por espacio («0,10 0,20 0,70»). */
+  alicuotas_percepcion_arba: string;
 }
 
 export interface RevisionRetenciones {

@@ -38,6 +38,11 @@ bootstrapApplication(App, {
           title: titulo('ARBA Retenciones'),
         },
         {
+          path: 'percepciones',
+          loadComponent: () => import('./app/features/percepciones/percepciones').then((m) => m.Percepciones),
+          title: titulo('ARBA Percepciones'),
+        },
+        {
           path: 'automatizacion',
           loadComponent: () => import('./app/features/automatizacion/automatizacion').then((m) => m.Automatizacion),
           title: titulo('Automatizaciones'),

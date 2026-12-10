@@ -18,6 +18,8 @@ POR_DEFECTO = {
     "comparar_earciba": True,
     # CUIT de Materiales San Fernando como agente de ARBA: va en el nombre del lote de retenciones.
     "cuit_agente_arba": "30709250538",
+    # Las alícuotas de percepción que ARBA acepta: las demás se marcan para corregir a mano.
+    "alicuotas_percepcion_arba": "",
 }
 _candado = threading.Lock()
 
@@ -32,6 +34,10 @@ def leer() -> dict:
         datos["representado"] = POR_DEFECTO["representado"]  # vacío = el predeterminado
     if not str(datos["cuit_agente_arba"]).strip():
         datos["cuit_agente_arba"] = POR_DEFECTO["cuit_agente_arba"]
+    if not str(datos["alicuotas_percepcion_arba"]).strip():
+        from .percepciones import ALICUOTAS_POR_DEFECTO
+
+        datos["alicuotas_percepcion_arba"] = ALICUOTAS_POR_DEFECTO
     return datos
 
 
