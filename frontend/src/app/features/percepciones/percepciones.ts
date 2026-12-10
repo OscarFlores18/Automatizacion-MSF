@@ -5,10 +5,12 @@ import { RouterLink } from '@angular/router';
 import Swal from 'sweetalert2';
 import { Api, explicar } from '../../core/services/api';
 import { ConfiguracionService } from '../../core/services/arciba.service';
+import { ProcesoService } from '../../core/services/proceso.service';
 import { ToastService } from '../../core/services/toast.service';
 import { Alerta } from '../../shared/components/alerta';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Icono } from '../../shared/components/icono';
+import { Plegable } from '../../shared/components/plegable';
 import { nombresMeses } from '../../shared/models/modelos';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 
@@ -25,6 +27,9 @@ interface FilaApi {
   importe: string;
   fecha_emision: string;
   operacion: string;
+  alicuota_txt?: string | null;
+  alicuota_sap?: string | null;
+  en_excel?: boolean | null;
 }
 
 interface Revision {
@@ -68,10 +73,16 @@ interface Fila {
   importe: number;
   fecha_emision: string;
   operacion: string;
+  /** La alícuota que va en el TXT de 82 posiciones (corregida con el Excel); '' en el de 71. */
+  alicuota_txt: string;
+  /** La que vino en el TXT, antes de corregirla. */
+  alicuota_sap: string;
+  /** null: no se cargó Excel. */
+  en_excel: boolean | null;
 }
 
 /** Lo que se escribe en la fila que se edita (todo texto; las fechas aaaa-mm-dd). */
-type Borrador = Omit<Fila, 'id' | 'linea' | 'monto' | 'importe'> & { monto: string; importe: string };
+type Borrador = Omit<Fila, 'id' | 'linea' | 'monto' | 'importe' | 'alicuota_sap' | 'en_excel'> & { monto: string; importe: string };
 
 const TIPOS: Record<string, string> = {
   F: 'Factura',
@@ -90,10 +101,13 @@ const MAXIMO_VISIBLE = 500;
  * diseño de registro de ARBA, muestra las alícuotas que salen de importe ÷ monto y deja
  * corregir a mano las que ARBA no acepta (p. ej. 0,75 → 0,70: nunca se cambian solas).
  * Genera el TXT, el ZIP con el hash en el nombre (lo que hace GenHash), el ZIP sin hash y el
- * Excel. Nada se sube a ARBA: el ZIP lo carga la persona.
+ * Excel. Con el TXT de SAP (82 posiciones) se carga además el Excel: su columna G es la alícuota
+ * correcta y reemplaza la del TXT, comprobante por comprobante (sucursal + emisión).
+ * Las percepciones son por mes (período AAAAMM0), no por quincena.
+ * «Subir a ARBA» abre el recorrido hasta año y mes y frena: no sube nada.
  */
 @Component({
-  imports: [Alerta, CuitPipe, DecimalPipe, Encabezado, FormsModule, Icono, RouterLink],
+  imports: [Alerta, CuitPipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable, RouterLink],
   styles: `
     .pc-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
     @media (max-width: 1100px) { .pc-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -104,6 +118,14 @@ const MAXIMO_VISIBLE = 500;
     .pc-zona:focus-visible { outline: 2px solid var(--color-acento); outline-offset: 2px; }
     .pc-zona p { margin: 0; color: var(--color-tenue); font-size: 0.8rem; }
     .pc-zona .ic { color: var(--color-acento); }
+    .pc-dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 760px) { .pc-dos { grid-template-columns: minmax(0, 1fr); } }
+    .pc-cargado { display: flex; min-height: 64px; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-borde, #dbe3ee); border-radius: 10px; background: #fff; }
+    .pc-excel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-borde, #dbe3ee); border-radius: 10px; background: #fafbfd; }
+    .pc-registro { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; display: flex; flex-direction: column; gap: 3px; }
+    .pc-registro li.ok { color: var(--color-ok-texto, #11683a); }
+    .pc-registro li.aviso { color: var(--color-aviso-texto); font-weight: 600; }
+    .pc-registro li.error { color: var(--color-error-texto); font-weight: 600; }
     .pc-cifras { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
     @media (max-width: 700px) { .pc-cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .pc-cifra { padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel-alt); }
@@ -130,13 +152,27 @@ const MAXIMO_VISIBLE = 500;
     .pc-archivos { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
     .pc-archivos a { display: flex; align-items: flex-start; gap: 8px; font-size: 0.86rem; word-break: break-all; }
     .pc-archivos small { display: block; color: var(--color-tenue); }
+    .pc-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pc-chip { padding: 4px 12px; border-radius: 999px; background: #eef2f7; font-size: 0.85rem; }
+    .pc-chip b { font-size: 1rem; margin-right: 2px; }
+    .pc-chip.ok { background: var(--color-ok-suave, #e3f5ea); color: var(--color-ok-texto, #11683a); }
+    .pc-chip.aviso { background: var(--color-aviso-suave, #fff3d6); color: var(--color-aviso-texto); }
+    .pc-reemplazo s { color: var(--color-tenue); }
+    .pc-reemplazo .pc-flecha { margin: 0 4px; color: var(--color-tenue); }
+    .pc-reemplazo .pc-nueva { padding: 1px 6px; border-radius: 4px; background: var(--color-ok-suave, #e3f5ea); color: var(--color-ok-texto, #11683a); }
+    .pc-reemplazo tr.sin td { background: #fffaf0; }
+    .pc-falta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; border-radius: 8px; background: var(--color-aviso-suave, #fff3d6); }
+    .pc-falta p { margin: 0; flex: 1; min-width: 16rem; }
+    .pc-notas { font-size: 0.85rem; color: var(--color-tenue); }
+    .pc-notas summary { cursor: pointer; font-weight: 600; }
+    .pc-notas ul { margin: 6px 0 0; padding-left: 18px; }
     .pc-alic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .pc-alic select { width: 7rem; }
   `,
   template: `
     <app-encabezado
       titulo="ARBA Percepciones"
-      bajada="Actividad 7. Del lote de SAP salen el TXT con el diseño de ARBA, el ZIP con el hash (lo que hace GenHash) y el Excel. Las alícuotas que ARBA no acepta se corrigen a mano."
+      bajada="Actividad 7. Cargá el TXT de SAP y el Excel: la alícuota de la columna G reemplaza la del TXT. Salen el TXT y el ZIP con el nombre de ARBA y el ZIP con el hash (lo que hace GenHash)."
     />
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
@@ -144,24 +180,45 @@ const MAXIMO_VISIBLE = 500;
     <div class="pc-grilla">
       <div class="flex min-w-0 flex-col gap-4">
         <section class="mf-panel" aria-labelledby="p-txt">
-          <h2 id="p-txt" class="pc-paso"><span class="pc-num">1</span> TXT de percepciones</h2>
-          @if (archivo(); as f) {
-            <div class="flex flex-wrap items-center gap-3">
-              <app-icono nombre="archivo" [tamano]="22" />
-              <strong class="min-w-0 flex-1 truncate" [title]="f.name">{{ f.name }}</strong>
-              <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="entrada.click()"><app-icono nombre="refrescar" [tamano]="15" /> Reemplazar</button>
-            </div>
-          } @else {
-            <div class="pc-zona" [class.encima]="encima()" role="button" tabindex="0" aria-label="Cargar el TXT de percepciones"
-              (click)="entrada.click()" (keydown.enter)="entrada.click()" (keydown.space)="$event.preventDefault(); entrada.click()"
-              (dragover)="$event.preventDefault(); encima.set(true)" (dragleave)="encima.set(false)" (drop)="soltar($event)">
-              <app-icono class="ic" nombre="subir" [tamano]="28" [trazo]="1.75" />
-              <strong>TXT de percepciones (el que exporta SAP)</strong>
-              <p>Diseño de ARBA de 71 posiciones (o 61 sin fecha de emisión). También separado por «;».</p>
-              <p><span class="font-semibold text-[var(--color-acento-texto)]">Arrastralo acá</span> o hacé clic para elegirlo</p>
-            </div>
-          }
+          <h2 id="p-txt" class="pc-paso"><span class="pc-num">1</span> TXT y Excel de percepciones</h2>
+          <div class="pc-dos">
+            @if (archivo(); as f) {
+              <div class="pc-cargado">
+                <app-icono nombre="archivo" [tamano]="22" />
+                <span class="min-w-0 flex-1"><small class="mf-sub block">TXT de SAP</small><strong class="block truncate" [title]="f.name">{{ f.name }}</strong></span>
+                <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="entrada.click()" aria-label="Reemplazar el TXT"><app-icono nombre="refrescar" [tamano]="15" /></button>
+                <button type="button" class="mf-x" (click)="quitarTxt()" aria-label="Quitar el TXT" title="Quitar">×</button>
+              </div>
+            } @else {
+              <div class="pc-zona" [class.encima]="encima()" role="button" tabindex="0" aria-label="Cargar el TXT de percepciones"
+                (click)="entrada.click()" (keydown.enter)="entrada.click()" (keydown.space)="$event.preventDefault(); entrada.click()"
+                (dragover)="$event.preventDefault(); encima.set(true)" (dragleave)="encima.set(false)" (drop)="soltar($event)">
+                <app-icono class="ic" nombre="subir" [tamano]="28" [trazo]="1.75" />
+                <strong>TXT de percepciones (el que exporta SAP) <span class="text-[var(--color-error)]" title="Obligatorio">*</span></strong>
+                <p>El de SAP (82 posiciones, con alícuota) o el diseño de ARBA de 71.</p>
+                <p><span class="font-semibold text-[var(--color-acento-texto)]">Arrastralo acá</span> o hacé clic</p>
+              </div>
+            }
+            @if (excel(); as x) {
+              <div class="pc-cargado">
+                <app-icono nombre="planilla" [tamano]="22" />
+                <span class="min-w-0 flex-1"><small class="mf-sub block">Excel con las alícuotas (columna G)</small><strong class="block truncate" [title]="x.name">{{ x.name }}</strong></span>
+                <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="entradaExcel.click()" aria-label="Reemplazar el Excel"><app-icono nombre="refrescar" [tamano]="15" /></button>
+                <button type="button" class="mf-x" (click)="quitarExcel()" aria-label="Quitar el Excel" title="Quitar">×</button>
+              </div>
+            } @else {
+              <div class="pc-zona" [class.encima]="encimaExcel()" role="button" tabindex="0" aria-label="Cargar el Excel con las alícuotas"
+                (click)="entradaExcel.click()" (keydown.enter)="entradaExcel.click()" (keydown.space)="$event.preventDefault(); entradaExcel.click()"
+                (dragover)="$event.preventDefault(); encimaExcel.set(true)" (dragleave)="encimaExcel.set(false)" (drop)="soltarExcel($event)">
+                <app-icono class="ic" nombre="planilla" [tamano]="28" [trazo]="1.75" />
+                <strong>Excel con las alícuotas <span class="text-[var(--color-error)]" title="Obligatorio">*</span></strong>
+                <p>El que acompaña al TXT: la columna G va en lugar de la alícuota del TXT.</p>
+                <p><span class="font-semibold text-[var(--color-acento-texto)]">Arrastralo acá</span> o hacé clic</p>
+              </div>
+            }
+          </div>
           <input #entrada type="file" hidden accept=".txt,text/plain" (change)="elegir($event)" />
+          <input #entradaExcel type="file" hidden accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" (change)="elegirExcel($event)" />
 
           @if (revision(); as r) {
             <div class="pc-cifras mt-4">
@@ -182,16 +239,64 @@ const MAXIMO_VISIBLE = 500;
                 <button type="button" class="mf-btn mf-btn-suave mf-btn-mini" (click)="incluirFuera(false)">{{ n === 1 ? 'Sacarla' : 'Sacarlas' }}</button>
               </div>
             }
-            @for (a of r.avisos; track a) { <div class="mt-3"><app-alerta nivel="info" [mensajes]="[a]" /></div> }
+            @if (!sap() && r.avisos.length) {
+              <details class="pc-notas mt-3"><summary>{{ r.avisos.length === 1 ? '1 nota de la lectura' : r.avisos.length + ' notas de la lectura' }}</summary>
+                <ul>@for (a of r.avisos; track a) { <li>{{ a }}</li> }</ul></details>
+            }
           }
         </section>
 
+        @if (revision() && sap()) {
+          <app-plegable titulo="Reemplazo de alícuotas" clave="perc-reemplazo" [resumen]="resumenReemplazo()"
+            sub="La alícuota del TXT se cambia por la de la columna G del Excel, comprobante por comprobante.">
+            @if (!excel()) {
+              <div class="pc-falta">
+                <p><b>Todavía no se reemplazó nada.</b> El TXT trae la alícuota de SAP ({{ alicuotasSap() }}). Cargá el Excel y su columna G va en lugar de esa.</p>
+                <button type="button" class="mf-btn mf-btn-chico" (click)="entradaExcel.click()"><app-icono nombre="subir" [tamano]="15" /> Cargar Excel</button>
+              </div>
+            } @else {
+              <div class="pc-chips">
+                <span class="pc-chip ok"><b>{{ reemplazadas().length }}</b> reemplazadas</span>
+                <span class="pc-chip"><b>{{ iguales().length }}</b> ya estaban bien</span>
+                @if (sinExcel().length) { <span class="pc-chip aviso"><b>{{ sinExcel().length }}</b> no están en el Excel (quedan como vinieron)</span> }
+              </div>
+              <div class="mf-scroll mt-3">
+                <table class="mf-tabla pc-reemplazo">
+                  <thead><tr><th>#</th><th>Comprobante</th><th>Alícuota: TXT → Excel</th><th>CUIT</th><th class="num">Monto</th><th class="num">Percepción</th></tr></thead>
+                  <tbody>
+                    @for (f of filasReemplazo(); track f.id) {
+                      <tr [class.sin]="f.en_excel === false">
+                        <td class="mf-tenue">{{ f.linea ?? 'nueva' }}</td>
+                        <td class="mono whitespace-nowrap">{{ f.sucursal }}-{{ f.emision }}</td>
+                        <td class="mono whitespace-nowrap">
+                          @if (f.en_excel === false) { {{ f.alicuota_txt }} <span class="pc-etiqueta">No está en el Excel</span> }
+                          @else if (f.alicuota_sap !== f.alicuota_txt) { <s>{{ f.alicuota_sap }}</s> <span class="pc-flecha" aria-label="se cambia por">→</span> <b class="pc-nueva">{{ f.alicuota_txt }}</b> }
+                          @else { {{ f.alicuota_txt }} <span class="mf-tenue">· igual</span> }
+                        </td>
+                        <td class="mono whitespace-nowrap">{{ f.cuit }}</td>
+                        <td class="num">{{ f.monto | number: '1.2-2' }}</td>
+                        <td class="num">{{ f.importe | number: '1.2-2' }}</td>
+                      </tr>
+                    } @empty {
+                      <tr><td colspan="6" class="mf-tenue">Ninguna alícuota cambió: las del TXT ya coincidían con el Excel.</td></tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+              <div class="mt-2 flex flex-wrap items-center gap-3 text-sm">
+                <label class="flex items-center gap-1"><input type="checkbox" [ngModel]="verTodas()" (ngModelChange)="verTodas.set($event)" /> Mostrar también las que no cambiaron</label>
+              </div>
+              @if (revision()!.avisos.length) {
+                <details class="pc-notas mt-3"><summary>Detalle del cruce ({{ revision()!.avisos.length }})</summary>
+                  <ul>@for (a of revision()!.avisos; track a) { <li>{{ a }}</li> }</ul></details>
+              }
+            }
+          </app-plegable>
+        }
+
         @if (revision()) {
-          <section class="mf-panel" aria-labelledby="p-alic">
-            <div class="mf-panel-titulo">
-              <h2 id="p-alic">Alícuotas</h2>
-              <span class="mf-sub">Salen de percepción ÷ monto. Las que ARBA no acepta se cambian a mano: nunca se redondean solas.</span>
-            </div>
+          <app-plegable titulo="Alícuotas por grupo" clave="perc-alicuotas" [cerradoAlEmpezar]="true" [resumen]="resumenGrupos()"
+            sub="Salen de percepción ÷ monto. Las que ARBA no acepta se cambian a mano: nunca se redondean solas.">
             <div class="mf-scroll">
               <table class="mf-tabla">
                 <thead><tr><th class="num">Alícuota</th><th class="num">Líneas</th><th class="num">Monto imponible</th><th class="num">Percepción</th><th>Estado</th><th><span class="sr-only">Corregir</span></th></tr></thead>
@@ -233,17 +338,15 @@ const MAXIMO_VISIBLE = 500;
               </div>
               <p class="mf-sub mt-1 mb-0">La lista inicial es una base: agregá o sacá según lo que ARBA acepte (por ejemplo, 0,75 fue rechazada).</p>
             </details>
-          </section>
+          </app-plegable>
 
-          <section class="mf-panel min-w-0" aria-labelledby="p-lineas">
-            <div class="mf-panel-titulo">
-              <h2 id="p-lineas">Líneas</h2>
-              <span class="mf-sub">Podés editar, agregar o sacar líneas antes de generar</span>
-              <span class="ml-auto flex flex-wrap items-center gap-2">
-                <label class="flex items-center gap-1 text-sm"><input type="checkbox" [ngModel]="soloObs()" (ngModelChange)="soloObs.set($event)" /> Solo con observaciones</label>
-                <button type="button" class="mf-btn mf-btn-suave mf-btn-mini" [disabled]="editando() !== null" (click)="agregar()"><app-icono nombre="mas" [tamano]="15" /> Agregar línea</button>
-              </span>
-            </div>
+          <app-plegable titulo="Todas las líneas" clave="perc-lineas" [cerradoAlEmpezar]="true"
+            [resumen]="activas().length + ' líneas' + (conObservaciones() ? ' · ' + conObservaciones() + ' con observaciones' : '')"
+            sub="Podés editar, agregar o sacar líneas antes de generar">
+            <ng-container acciones>
+              <label class="flex items-center gap-1 text-sm"><input type="checkbox" [ngModel]="soloObs()" (ngModelChange)="soloObs.set($event)" /> Solo con observaciones</label>
+              <button type="button" class="mf-btn mf-btn-suave mf-btn-mini" [disabled]="editando() !== null" (click)="agregar()"><app-icono nombre="mas" [tamano]="15" /> Agregar línea</button>
+            </ng-container>
             <div class="mf-scroll">
               <table class="mf-tabla pc-tabla">
                 <thead><tr>
@@ -268,7 +371,10 @@ const MAXIMO_VISIBLE = 500;
                         <td><input class="mf-input mono" aria-label="Número de emisión" inputmode="numeric" [(ngModel)]="borrador.emision" /></td>
                         <td><input class="mf-input num" aria-label="Monto imponible" inputmode="decimal" [(ngModel)]="borrador.monto" /></td>
                         <td><input class="mf-input num" aria-label="Percepción" inputmode="decimal" [(ngModel)]="borrador.importe" /></td>
-                        <td class="num">{{ alicuotaBorrador() }}</td>
+                        <td class="num">
+                          @if (sap()) { <input class="mf-input num mono w-[5.5rem]" aria-label="Alícuota del TXT" placeholder="02.50" [(ngModel)]="borrador.alicuota_txt" /> }
+                          @else { {{ alicuotaBorrador() }} }
+                        </td>
                         <td><input class="mf-input" type="date" aria-label="Fecha de emisión" [(ngModel)]="borrador.fecha_emision" /></td>
                         <td><select class="mf-select" aria-label="Tipo de operación" [(ngModel)]="borrador.operacion">
                           <option value="A">A · Alta</option><option value="B">B · Baja</option><option value="M">M · Modificación</option>
@@ -289,7 +395,13 @@ const MAXIMO_VISIBLE = 500;
                         <td class="mono">{{ f.emision }}</td>
                         <td class="num">{{ f.monto | number: '1.2-2' }}</td>
                         <td class="num">{{ f.importe | number: '1.2-2' }}</td>
-                        <td class="num">{{ alicuota(f) === null ? '—' : (alicuota(f) | number: '1.2-2') }}</td>
+                        <td class="num whitespace-nowrap">
+                          @if (f.alicuota_txt) {
+                            @if (f.alicuota_sap && f.alicuota_sap !== f.alicuota_txt) { <s class="mf-tenue">{{ f.alicuota_sap }}</s> → <b>{{ f.alicuota_txt }}</b> }
+                            @else { {{ f.alicuota_txt }} }
+                            @if (f.en_excel === false) { <span class="pc-etiqueta" title="No está en el Excel: queda la alícuota del TXT">Sin Excel</span> }
+                          } @else { {{ alicuota(f) === null ? '—' : (alicuota(f) | number: '1.2-2') }} }
+                        </td>
                         <td class="whitespace-nowrap">{{ f.fecha_emision || '—' }}</td>
                         <td>{{ f.operacion }}</td>
                         <td class="pc-acciones">
@@ -318,13 +430,10 @@ const MAXIMO_VISIBLE = 500;
                 </tbody>
               </table>
             </div>
-          </section>
+          </app-plegable>
 
-          <section class="mf-panel" aria-labelledby="p-rech">
-            <div class="mf-panel-titulo">
-              <h2 id="p-rech">Rechazos de ARBA</h2>
-              <span class="mf-sub">Si ARBA rechazó el lote, pegá acá lo que muestra: se marcan las líneas que nombra.</span>
-            </div>
+          <app-plegable titulo="Rechazos de ARBA" clave="perc-rechazos" [cerradoAlEmpezar]="true" [resumen]="rechazadas().size ? rechazadas().size + ' marcadas' : ''"
+            sub="Si ARBA rechazó el lote, pegá acá lo que muestra: se marcan las líneas que nombra.">
             <textarea class="mf-input mono w-full" rows="4" aria-label="Texto de los rechazos de ARBA" placeholder="Línea 12: la alícuota no corresponde…"
               [ngModel]="textoRechazos()" (ngModelChange)="textoRechazos.set($event)"></textarea>
             @if (textoRechazos().trim()) {
@@ -333,7 +442,7 @@ const MAXIMO_VISIBLE = 500;
                 @else { No encontré números de línea en el texto («línea 12», «registro 12» o un número al principio del renglón). }
               </p>
             }
-          </section>
+          </app-plegable>
         }
       </div>
 
@@ -348,13 +457,7 @@ const MAXIMO_VISIBLE = 500;
             </label>
             <label class="mf-campo"><span>Año</span><input class="mf-input" type="number" name="anio" min="2020" max="2100" [ngModel]="anio()" (ngModelChange)="anio.set(+$event)" /></label>
           </div>
-          <label class="mf-campo"><span>Presentación</span>
-            <select class="mf-select" name="q" [ngModel]="quincena()" (ngModelChange)="quincena.set(+$event)">
-              <option [ngValue]="0">Mensual · todo el mes</option>
-              <option [ngValue]="1">1.ª quincena · del 1 al 15</option>
-              <option [ngValue]="2">2.ª quincena · del 16 a fin de mes</option>
-            </select>
-          </label>
+          <p class="mf-sub m-0">Presentación mensual: van todas las percepciones del mes.</p>
           <div class="grid grid-cols-[1fr_5.5rem] gap-3">
             <label class="mf-campo"><span>Actividad</span>
               <select class="mf-select" name="act" [ngModel]="actividad()" (ngModelChange)="actividad.set($event)">
@@ -364,12 +467,15 @@ const MAXIMO_VISIBLE = 500;
             </label>
             <label class="mf-campo"><span>Lote</span><input class="mf-input" type="number" name="lote" min="1" max="99" [ngModel]="lote()" (ngModelChange)="lote.set(+$event)" /></label>
           </div>
-          <p class="mf-sub m-0">CUIT del agente: <b class="mono">{{ cuitAgente() | cuit }}</b> · <a routerLink="/configuracion/automatizacion">cambiar</a></p>
+          <p class="mf-sub m-0">CUIT del agente: <b class="mono">{{ cuitAgente() | cuit }}</b></p>
           <div class="pc-nombre mono" title="Nombre del TXT; el ZIP lleva además el hash">{{ nombreArba() }}_‹hash›.zip</div>
           @if (conObservaciones()) {
             <p class="mf-sub m-0 text-[var(--color-aviso-texto)]">Hay {{ conObservaciones() }} líneas con observaciones: se genera igual y quedan en naranja en el Excel.</p>
           }
-          <button class="mf-btn w-full" [disabled]="!archivo() || generando() || editando() !== null || !activas().length"
+          @if (archivo() && sap() && !excel()) {
+            <p class="mf-sub m-0 text-[var(--color-aviso-texto)]">Falta el Excel con las alícuotas.</p>
+          }
+          <button class="mf-btn w-full" [disabled]="!archivo() || (sap() && !excel()) || generando() || editando() !== null || !activas().length"
             [title]="editando() !== null ? 'Guardá o cancelá la línea que estás editando' : ''">
             <app-icono nombre="planilla" [tamano]="16" /> {{ generando() ? 'Generando…' : 'Generar TXT, ZIP y Excel' }}
           </button>
@@ -388,7 +494,31 @@ const MAXIMO_VISIBLE = 500;
             </ul>
             <p class="mf-sub m-0">Hash (MD5 del ZIP): <span class="mono break-all">{{ h.md5 }}</span></p>
             @for (a of h.avisos; track a) { <app-alerta nivel="aviso" [mensajes]="[a]" /> }
-            <p class="mf-sub m-0">El ZIP lo cargás vos en ARBA («Carga por lote»). Nada se subió.</p>
+            <p class="mf-sub m-0">El bot inicia sesión en ARBA, llega a la actividad 7 con el año y el mes, queda quieto 5 segundos y <b>frena</b>: lo que sigue ya genera la percepción y lo hacés vos.</p>
+            <button type="button" class="mf-btn w-full" [disabled]="proceso.corriendo()" (click)="subirArba(h.periodo, h.periodo_nombre)">
+              <app-icono nombre="navegador" [tamano]="16" /> Subir a ARBA
+            </button>
+          </section>
+        }
+
+        @if (procesoArba(); as p) {
+          <section class="mf-panel flex flex-col gap-2" aria-labelledby="p-bot" aria-live="polite">
+            <div class="flex items-center justify-between gap-2">
+              <h2 id="p-bot" class="m-0 text-base font-bold">Bot de ARBA</h2>
+              @switch (p.estado) {
+                @case ('corriendo') { <span class="mf-badge mf-badge-acento">{{ p.paso || 'Corriendo' }}</span> }
+                @case ('terminado') { <span class="mf-badge mf-badge-ok">Frenó en el formulario</span> }
+                @case ('error') { <span class="mf-badge mf-badge-error">Frenó</span> }
+                @default { <span class="mf-badge mf-badge-tenue">{{ p.estado }}</span> }
+              }
+            </div>
+            <ul class="pc-registro">
+              @for (l of p.registro.slice(-8); track $index) { <li [class]="l.nivel">{{ l.texto }}</li> }
+            </ul>
+            @if (p.estado === 'corriendo') {
+              <button type="button" class="mf-btn mf-btn-suave mf-btn-chico self-start" (click)="proceso.cancelar()">Cancelar</button>
+            }
+            <a class="text-sm" routerLink="/automatizacion">Ver capturas y registro completo</a>
           </section>
         }
       </aside>
@@ -423,15 +553,24 @@ export class Percepciones {
   private readonly api = inject(Api);
   private readonly config = inject(ConfiguracionService);
   private readonly toast = inject(ToastService);
+  protected readonly proceso = inject(ProcesoService);
   protected readonly meses = nombresMeses;
   protected readonly tipos = Object.entries(TIPOS);
   protected readonly error = signal<string[]>([]);
   protected readonly archivo = signal<File | null>(null);
+  protected readonly excel = signal<File | null>(null);
+  /** El TXT es el de SAP (82 posiciones, con alícuota). */
+  protected readonly sap = computed(() => this.revision()?.largo === 82);
+  protected readonly procesoArba = computed(() => {
+    const p = this.proceso.actual();
+    return p && p.titulo.startsWith('Recorrido en ARBA · percepciones') ? p : null;
+  });
   protected readonly revision = signal<Revision | null>(null);
   protected readonly hecho = signal<Hecho | null>(null);
   protected readonly generados = signal<Generado[]>([]);
   protected readonly generando = signal(false);
   protected readonly encima = signal(false);
+  protected readonly encimaExcel = signal(false);
   protected readonly cuitAgente = signal('');
   protected readonly permitidas = signal<number[]>([]);
   protected textoPermitidas = '';
@@ -441,7 +580,6 @@ export class Percepciones {
   private readonly hoy = new Date();
   protected readonly mes = signal(this.hoy.getMonth() || 12);
   protected readonly anio = signal(this.hoy.getMonth() ? this.hoy.getFullYear() : this.hoy.getFullYear() - 1);
-  protected readonly quincena = signal(0);
   protected readonly actividad = signal<'P7' | 'D7'>('P7');
   protected readonly lote = signal(1);
 
@@ -455,11 +593,9 @@ export class Percepciones {
   private demora: ReturnType<typeof setTimeout> | undefined;
   private pedido = 0;
 
-  protected readonly periodo = computed(() => `${this.anio()}${String(this.mes()).padStart(2, '0')}${this.quincena()}`);
-  protected readonly nombrePeriodo = computed(() => {
-    const mes = `${this.meses[this.mes() - 1].toLowerCase()} ${this.anio()}`;
-    return this.quincena() ? `la ${this.quincena()}.ª quincena de ${mes}` : mes;
-  });
+  /** Siempre mensual: AAAAMM0. */
+  protected readonly periodo = computed(() => `${this.anio()}${String(this.mes()).padStart(2, '0')}0`);
+  protected readonly nombrePeriodo = computed(() => `${this.meses[this.mes() - 1].toLowerCase()} ${this.anio()}`);
   protected readonly activas = computed(() => this.filas().filter((f) => this.incluida(f)));
   protected readonly sacadas = computed(() => this.filas().filter((f) => !this.incluida(f)));
   protected readonly fueraIncluidas = computed(() => this.activas().filter((f) => this.fuera(f)));
@@ -485,6 +621,22 @@ export class Percepciones {
   });
 
   /** Las alícuotas que aparecen, con cuántas líneas y si ARBA las acepta. */
+  protected readonly verTodas = signal(false);
+  protected readonly reemplazadas = computed(() => this.filas().filter((f) => f.en_excel && f.alicuota_sap && f.alicuota_sap !== f.alicuota_txt));
+  protected readonly iguales = computed(() => this.filas().filter((f) => f.en_excel && f.alicuota_sap === f.alicuota_txt));
+  protected readonly sinExcel = computed(() => this.filas().filter((f) => f.en_excel === false));
+  /** Primero las que cambiaron, después las que no están en el Excel; con «ver todas», también las iguales. */
+  protected readonly filasReemplazo = computed(() => [...this.reemplazadas(), ...this.sinExcel(), ...(this.verTodas() ? this.iguales() : [])]);
+  protected readonly alicuotasSap = computed(() => [...new Set(this.filas().map((f) => f.alicuota_txt).filter(Boolean))].slice(0, 5).join(', '));
+  protected readonly resumenReemplazo = computed(() => {
+    if (!this.excel()) return 'Falta el Excel';
+    const n = this.reemplazadas().length;
+    return `${n === 1 ? '1 reemplazada' : n + ' reemplazadas'}${this.sinExcel().length ? ' · ' + this.sinExcel().length + ' sin Excel' : ''}`;
+  });
+  protected readonly resumenGrupos = computed(() => {
+    const mal = this.grupos().filter((g) => !g.permitida).length;
+    return `${this.grupos().length} alícuotas${mal ? ' · ' + mal + ' que ARBA no acepta' : ''}`;
+  });
   protected readonly grupos = computed(() => {
     const mapa = new Map<string, { clave: string; alicuota: number | null; lineas: number; monto: number; importe: number; permitida: boolean }>();
     for (const f of this.activas()) {
@@ -557,6 +709,55 @@ export class Percepciones {
     if (f) void this.cargar(f);
   }
 
+  protected soltarExcel(evento: DragEvent): void {
+    evento.preventDefault();
+    this.encimaExcel.set(false);
+    const x = evento.dataTransfer?.files[0];
+    if (x) this.ponerExcel(x);
+  }
+
+  protected elegirExcel(evento: Event): void {
+    const entrada = evento.target as HTMLInputElement;
+    const x = entrada.files?.[0] ?? null;
+    entrada.value = '';
+    if (x) this.ponerExcel(x);
+  }
+
+  private ponerExcel(x: File): void {
+    if (!/\.xlsx$/i.test(x.name)) {
+      this.error.set([`«${x.name}» no es un Excel .xlsx.`]);
+      return;
+    }
+    this.excel.set(x);
+    const f = this.archivo();
+    if (f) void this.cargar(f);
+  }
+
+  /** Saca el TXT y todo lo que se armó con él (el Excel queda). */
+  protected quitarTxt(): void {
+    this.archivo.set(null);
+    this.revision.set(null);
+    this.hecho.set(null);
+    this.filas.set([]);
+    this.traidas.set(new Set());
+    this.observaciones.set(new Map());
+    this.editando.set(null);
+    this.textoRechazos.set('');
+    this.error.set([]);
+  }
+
+  protected quitarExcel(): void {
+    this.excel.set(null);
+    const f = this.archivo();
+    if (f) void this.cargar(f);
+  }
+
+  /** El TXT tal cual o, con Excel, {original, excel en base64}. */
+  private async cuerpo(f: File): Promise<File | { original: string; excel: string }> {
+    const x = this.excel();
+    return x ? { original: await f.text(), excel: await base64(x) } : f;
+  }
+
   private async cargar(f: File): Promise<void> {
     this.error.set([]);
     this.hecho.set(null);
@@ -567,28 +768,36 @@ export class Percepciones {
     this.textoRechazos.set('');
     this.archivo.set(f);
     try {
-      const r = await this.api.post<Revision>('percepciones/revisar', f);
+      const r = await this.api.post<Revision>('percepciones/revisar', await this.cuerpo(f));
       const filas = r.filas.map((x) => this.desdeApi(x));
       this.ponerPeriodo(r.periodo);
       this.observaciones.set(new Map(filas.map((x, i) => [x.id, r.observaciones[i] ?? []])));
       this.filas.set(filas);
       this.revision.set(r);
     } catch (e) {
-      this.archivo.set(null);
+      if (this.excel()) this.excel.set(null); // el TXT puede estar bien: el problema era el Excel
+      else this.archivo.set(null);
       this.error.set(explicar(e));
     }
   }
 
   private desdeApi(x: FilaApi): Fila {
-    return { ...x, id: this.siguienteId++, monto: +x.monto, importe: +x.importe };
+    return {
+      ...x,
+      id: this.siguienteId++,
+      monto: +x.monto,
+      importe: +x.importe,
+      alicuota_txt: x.alicuota_txt ?? '',
+      alicuota_sap: x.alicuota_sap ?? '',
+      en_excel: x.en_excel ?? null,
+    };
   }
 
   private ponerPeriodo(periodo: string | null): void {
-    const m = periodo?.match(/^(\d{4})(\d{2})([012])$/);
+    const m = periodo?.match(/^(\d{4})(\d{2})\d$/);
     if (!m) return;
     this.anio.set(+m[1]);
     this.mes.set(+m[2]);
-    this.quincena.set(+m[3]);
   }
 
   private validarLuego(filas: Fila[], periodo: string): void {
@@ -619,6 +828,8 @@ export class Percepciones {
       importe: f.importe.toFixed(2),
       fecha_emision: f.fecha_emision,
       operacion: f.operacion,
+      alicuota_txt: f.alicuota_txt || null,
+      alicuota_sap: f.alicuota_sap || null,
     };
   }
 
@@ -628,7 +839,7 @@ export class Percepciones {
     const m = f.fecha.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if (!m) return true;
     const p = this.periodo();
-    return `${m[3]}${m[2]}` !== p.slice(0, 6) || (p[6] !== '0' && String(+m[1] <= 15 ? 1 : 2) !== p[6]);
+    return `${m[3]}${m[2]}` !== p.slice(0, 6);
   }
 
   protected incluida(f: Fila): boolean {
@@ -694,7 +905,7 @@ export class Percepciones {
   // --- Edición -------------------------------------------------------------------------------
 
   private vacio(): Borrador {
-    return { cuit: '', fecha: '', tipo: 'F', letra: 'A', sucursal: '', emision: '', monto: '', importe: '', fecha_emision: '', operacion: 'A' };
+    return { cuit: '', fecha: '', tipo: 'F', letra: 'A', sucursal: '', emision: '', monto: '', importe: '', fecha_emision: '', operacion: 'A', alicuota_txt: '' };
   }
 
   protected editar(f: Fila): void {
@@ -709,6 +920,7 @@ export class Percepciones {
       importe: decimalComa(f.importe),
       fecha_emision: aIso(f.fecha_emision),
       operacion: f.operacion || 'A',
+      alicuota_txt: f.alicuota_txt,
     };
     this.editando.set(f.id);
   }
@@ -726,8 +938,11 @@ export class Percepciones {
       emision: '',
       monto: 0,
       importe: 0,
-      fecha_emision: (this.revision()?.largo ?? 71) === 71 ? (modelo?.fecha ?? '') : '',
+      fecha_emision: (this.revision()?.largo ?? 71) !== 61 ? (modelo?.fecha ?? '') : '',
       operacion: 'A',
+      alicuota_txt: '',
+      alicuota_sap: '',
+      en_excel: null,
     };
     this.soloObs.set(false);
     this.filas.update((l) => [...l, nueva]);
@@ -749,10 +964,13 @@ export class Percepciones {
     const b = this.borrador;
     const monto = leerNumero(b.monto);
     const importe = leerNumero(b.importe);
+    const cifras = this.sap() ? 5 : 4;
+    const alicuotaTxt = b.alicuota_txt.trim().replace(/^(\d)([.,])/, '0$1$2');
     const faltan = [
       !b.cuit.trim() && 'el CUIT',
       !aDma(b.fecha) && 'la fecha de percepción',
-      !/^\d{1,4}$/.test(b.sucursal.trim()) && 'la sucursal (hasta 4 números)',
+      !new RegExp(`^\\d{1,${cifras}}$`).test(b.sucursal.trim()) && `la sucursal (hasta ${cifras} números)`,
+      this.sap() && alicuotaTxt && !/^\d{2}[.,]\d{2}$/.test(alicuotaTxt) && 'la alícuota del TXT (como 02.50)',
       !/^\d{1,8}$/.test(b.emision.trim()) && 'el número de emisión (hasta 8 números)',
       monto === null && 'el monto imponible (un número, p. ej. 10000,00)',
       importe === null && 'la percepción (un número, p. ej. 70,00)',
@@ -770,7 +988,8 @@ export class Percepciones {
               fecha: aDma(b.fecha),
               tipo: b.tipo,
               letra: b.letra,
-              sucursal: b.sucursal.trim().padStart(4, '0'),
+              sucursal: b.sucursal.trim().padStart(cifras, '0'),
+              alicuota_txt: this.sap() ? alicuotaTxt : '',
               emision: b.emision.trim().padStart(8, '0'),
               monto: monto!,
               importe: importe!,
@@ -812,7 +1031,12 @@ export class Percepciones {
     this.error.set([]);
     try {
       const q = new URLSearchParams({ nombre: f.name, periodo: this.periodo(), actividad: this.actividad(), lote: String(this.lote() || 1) });
-      const h = await this.api.post<Hecho>(`percepciones?${q}`, { original: await f.text(), filas: this.activas().map((x) => this.paraApi(x)) });
+      const x = this.excel();
+      const h = await this.api.post<Hecho>(`percepciones?${q}`, {
+        original: await f.text(),
+        filas: this.activas().map((y) => this.paraApi(y)),
+        ...(x ? { excel: await base64(x) } : {}),
+      });
       this.hecho.set(h);
       this.toast.ok('TXT, ZIP y Excel generados', h.zip);
       void this.listar();
@@ -820,6 +1044,26 @@ export class Percepciones {
       this.error.set(explicar(e));
     } finally {
       this.generando.set(false);
+    }
+  }
+
+  protected async subirArba(periodo: string, nombre: string): Promise<void> {
+    const r = await Swal.fire({
+      icon: 'info',
+      title: 'Subir a ARBA',
+      html:
+        `El bot abre Chrome, inicia sesión en ARBA y hace el recorrido hasta la actividad 7 de <b>${escapar(nombre)}</b> (año y mes).` +
+        '<br><br><b>Ahí queda quieto 5 segundos y frena:</b> lo que sigue ya genera la percepción en ARBA y lo hacés vos.',
+      showCancelButton: true,
+      confirmButtonText: 'Empezar',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#1b2f57',
+    });
+    if (!r.isConfirmed) return;
+    try {
+      await this.proceso.recorrerArbaPercepciones(periodo);
+    } catch (e) {
+      void Swal.fire({ icon: 'error', title: 'No se pudo empezar', text: explicar(e).join(' '), confirmButtonColor: '#1b2f57' });
     }
   }
 
@@ -877,6 +1121,16 @@ function aDma(f: string): string {
 function formatoCuit(t: string): string {
   const d = t.replace(/\D/g, '');
   return d.length === 11 ? `${d.slice(0, 2)}-${d.slice(2, 10)}-${d.slice(10)}` : t.trim();
+}
+
+/** El archivo en base64 (sin el «data:…;base64,»). */
+function base64(f: File): Promise<string> {
+  return new Promise((resolver, fallar) => {
+    const lector = new FileReader();
+    lector.onload = () => resolver(String(lector.result).split(',', 2)[1] ?? '');
+    lector.onerror = () => fallar(lector.error);
+    lector.readAsDataURL(f);
+  });
 }
 
 function escapar(t: string): string {

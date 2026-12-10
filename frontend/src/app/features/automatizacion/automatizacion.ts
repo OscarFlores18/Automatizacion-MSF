@@ -50,7 +50,7 @@ const ESTADOS: Record<Proceso['estado'], { texto: string; clase: string }> = {
     .au-comp th, .au-comp td { padding: 6px 10px; }
   `,
   template: `
-    <app-encabezado titulo="Automatizaciones" bajada="El avance de cada ejecución y lo que hacen los bots en AGIP y ARBA. Solo leen y navegan: no importan, no suben ni presentan nada." />
+    <app-encabezado titulo="Automatizaciones" bajada="El avance de cada ejecución y lo que hacen los bots en AGIP y ARBA. El único que cambia algo es el que sube el TXT final a e-ARCIBA (desde Depuración). Ninguno presenta nada." />
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 

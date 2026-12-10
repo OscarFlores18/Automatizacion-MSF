@@ -9,6 +9,7 @@ import { ToastService } from '../../core/services/toast.service';
 import { Alerta } from '../../shared/components/alerta';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Icono } from '../../shared/components/icono';
+import { Plegable } from '../../shared/components/plegable';
 import { GeneradoRetenciones, RevisionRetenciones, nombresMeses } from '../../shared/models/modelos';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 import Swal from 'sweetalert2';
@@ -74,7 +75,7 @@ const LLEGO = 'El bot llegó al formulario y frenó';
  * frena. No crea, no sube ni modifica nada en ARBA. Abajo queda el historial para retomar.
  */
 @Component({
-  imports: [Alerta, CuitPipe, DatePipe, DecimalPipe, Encabezado, FormsModule, Icono, RouterLink],
+  imports: [Alerta, CuitPipe, DatePipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable, RouterLink],
   styles: `
     .rt-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
     @media (max-width: 1100px) { .rt-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -91,6 +92,12 @@ const LLEGO = 'El bot llegó al formulario y frenó';
     .rt-cifra b { font-size: 1.05rem; }
     .rt-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; border: 1px solid var(--color-aviso-borde, #f0d9a8); border-left-width: 4px; border-radius: 8px; background: var(--color-aviso-suave, #fff8e6); color: var(--color-aviso-texto); font-size: 0.88rem; }
     .rt-aviso p { flex: 1 1 260px; margin: 0; }
+    .rt-cambios s { color: var(--color-tenue); }
+    .rt-cambios .rt-flecha { color: var(--color-tenue); text-align: center; width: 1.5rem; padding-inline: 0; }
+    .rt-cambios .rt-nueva { padding: 1px 6px; border-radius: 4px; background: var(--color-ok-suave, #e3f5ea); color: var(--color-ok-texto, #11683a); }
+    .rt-notas { font-size: 0.85rem; color: var(--color-tenue); }
+    .rt-notas summary { cursor: pointer; font-weight: 600; }
+    .rt-notas ul { margin: 6px 0 0; padding-left: 18px; }
     .rt-tabla td { vertical-align: middle; }
     .rt-tabla tr.fuera td:not(.rt-acciones) { color: var(--color-tenue); text-decoration: line-through; }
     .rt-tabla tr.fuera-incluida td:first-child { box-shadow: inset 3px 0 0 var(--color-aviso-texto); }
@@ -124,6 +131,7 @@ const LLEGO = 'El bot llegó al formulario y frenó';
               <app-icono nombre="archivo" [tamano]="22" />
               <strong class="min-w-0 flex-1 truncate" [title]="f.name">{{ f.name }}</strong>
               <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="entrada.click()"><app-icono nombre="refrescar" [tamano]="15" /> Reemplazar</button>
+              <button type="button" class="mf-x" (click)="quitarTxt()" aria-label="Quitar el TXT" title="Quitar">×</button>
             </div>
           } @else {
             <div class="rt-zona" [class.encima]="encima()" role="button" tabindex="0" aria-label="Cargar el TXT de retenciones"
@@ -161,19 +169,38 @@ const LLEGO = 'El bot llegó al formulario y frenó';
                 <button type="button" class="mf-btn mf-btn-suave mf-btn-mini" (click)="incluirFuera(false)">{{ n === 1 ? 'Sacarla' : 'Sacarlas' }}</button>
               </div>
             }
-            @for (a of r.avisos; track a) { <div class="mt-3"><app-alerta nivel="aviso" [mensajes]="[a]" /></div> }
+            @if (r.avisos.length) {
+              <details class="rt-notas mt-3"><summary>{{ r.avisos.length === 1 ? '1 nota de la lectura' : r.avisos.length + ' notas de la lectura' }}</summary>
+                <ul>@for (a of r.avisos; track a) { <li>{{ a }}</li> }</ul></details>
+            }
           }
         </section>
 
         @if (revision()) {
-          <section class="mf-panel min-w-0" aria-labelledby="t-lineas">
-            <div class="mf-panel-titulo">
-              <h2 id="t-lineas">Líneas</h2>
-              <span class="mf-sub">F = D × E ÷ 100 · podés editar, agregar o sacar líneas antes de generar</span>
-              <button type="button" class="mf-btn mf-btn-suave mf-btn-mini ml-auto" [disabled]="editando() !== null" (click)="agregar()">
-                <app-icono nombre="mas" [tamano]="15" /> Agregar línea
-              </button>
-            </div>
+          <app-plegable titulo="Qué se cambia al generar" clave="ret-cambios" [resumen]="resumenCambios()"
+            sub="Todas las líneas van con la fecha de cierre de la quincena. Lo demás queda como vino.">
+            @if (cambiosFecha().length) {
+              <div class="mf-scroll">
+                <table class="mf-tabla rt-cambios">
+                  <thead><tr><th class="num">Líneas</th><th>Fecha en el TXT</th><th></th><th>Fecha que va</th></tr></thead>
+                  <tbody>
+                    @for (c of cambiosFecha(); track c.fecha) {
+                      <tr><td class="num">{{ c.lineas | number }}</td><td><s>{{ c.fecha }}</s></td><td class="rt-flecha" aria-label="se cambia por">→</td><td><b class="rt-nueva">{{ fechaCierre() }}</b></td></tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            } @else {
+              <p class="m-0 text-sm">No hay nada que cambiar: todas las líneas ya tienen el {{ fechaCierre() }}.</p>
+            }
+          </app-plegable>
+
+          <app-plegable titulo="Todas las líneas" clave="ret-lineas" [cerradoAlEmpezar]="true"
+            [resumen]="activas().length + ' líneas · retención ' + (totalRetencion() | number: '1.2-2')"
+            sub="F = D × E ÷ 100 · podés editar, agregar o sacar líneas antes de generar">
+            <button acciones type="button" class="mf-btn mf-btn-suave mf-btn-mini" [disabled]="editando() !== null" (click)="agregar()">
+              <app-icono nombre="mas" [tamano]="15" /> Agregar línea
+            </button>
             <div class="mf-scroll">
               <table class="mf-tabla rt-tabla">
                 <thead><tr><th>A · Comprobante</th><th>B · Código</th><th>C · Fecha</th><th class="num">D · Alícuota</th><th class="num">E · Importe</th><th class="num">F · Retención</th><th><span class="sr-only">Acciones</span></th></tr></thead>
@@ -214,7 +241,7 @@ const LLEGO = 'El bot llegó al formulario y frenó';
                 </tbody>
               </table>
             </div>
-          </section>
+          </app-plegable>
         }
 
       </div>
@@ -239,7 +266,8 @@ const LLEGO = 'El bot llegó al formulario y frenó';
             </label>
             <label class="mf-campo"><span>Lote</span><input class="mf-input" type="number" name="lote" min="1" max="99" [ngModel]="lote()" (ngModelChange)="lote.set(+$event)" /></label>
           </div>
-          <p class="mf-sub m-0">CUIT del agente: <b class="mono">{{ cuitAgente() | cuit }}</b> · <a routerLink="/configuracion/automatizacion">cambiar</a></p>
+          <p class="mf-sub m-0" title="Todas las líneas del lote van con el último día de la quincena">Fecha de las líneas: <b>{{ fechaCierre() }}</b> (cierre de la quincena)</p>
+          <p class="mf-sub m-0">CUIT del agente: <b class="mono">{{ cuitAgente() | cuit }}</b></p>
           <div class="rt-nombre mono" title="Nombre del TXT y del ZIP">{{ nombreArba() }}.zip</div>
           <button class="mf-btn w-full" [disabled]="!archivo() || generando() || editando() !== null || !activas().length"
             [title]="editando() !== null ? 'Guardá o cancelá la línea que estás editando' : ''">
@@ -385,8 +413,24 @@ export class Retenciones {
   private siguienteId = 1;
 
   protected readonly periodo = computed(() => `${this.anio()}${String(this.mes()).padStart(2, '0')}${this.quincena()}`);
+  /** Todas las líneas salen con esta fecha: el 15 en la 1.ª quincena y fin de mes en la 2.ª. */
+  protected readonly fechaCierre = computed(() => {
+    const dia = this.quincena() === 1 ? 15 : new Date(this.anio(), this.mes(), 0).getDate();
+    return `${String(dia).padStart(2, '0')}/${String(this.mes()).padStart(2, '0')}/${this.anio()}`;
+  });
   protected readonly nombreQuincena = computed(() => `${this.quincena()}.ª quincena de ${this.meses[this.mes() - 1].toLowerCase()} ${this.anio()}`);
   protected readonly activas = computed(() => this.filas().filter((f) => this.incluida(f)));
+  /** Las fechas que se pasan al cierre de la quincena, con cuántas líneas tiene cada una. */
+  protected readonly cambiosFecha = computed(() => {
+    const cierre = this.fechaCierre();
+    const cuenta = new Map<string, number>();
+    for (const f of this.activas()) if (f.fecha !== cierre) cuenta.set(f.fecha, (cuenta.get(f.fecha) ?? 0) + 1);
+    return [...cuenta].map(([fecha, lineas]) => ({ fecha, lineas })).sort((a, b) => aOrden(a.fecha).localeCompare(aOrden(b.fecha)));
+  });
+  protected readonly resumenCambios = computed(() => {
+    const n = this.cambiosFecha().reduce((t, c) => t + c.lineas, 0);
+    return n ? `${n === 1 ? '1 línea pasa' : n + ' líneas pasan'} al ${this.fechaCierre()}` : 'Nada que cambiar';
+  });
   protected readonly sacadas = computed(() => this.filas().filter((f) => !this.incluida(f)));
   protected readonly fueraIncluidas = computed(() => this.activas().filter((f) => this.fuera(f)));
   protected readonly totalImporte = computed(() => this.activas().reduce((t, f) => t + f.importe, 0));
@@ -533,6 +577,17 @@ export class Retenciones {
     this.encima.set(false);
     const f = evento.dataTransfer?.files[0];
     if (f) void this.cargar(f);
+  }
+
+  /** Saca el TXT y todo lo que se armó con él. */
+  protected quitarTxt(): void {
+    this.archivo.set(null);
+    this.revision.set(null);
+    this.hecho.set(null);
+    this.filas.set([]);
+    this.traidas.set(new Set());
+    this.editando.set(null);
+    this.error.set([]);
   }
 
   protected elegir(evento: Event): void {
@@ -682,6 +737,12 @@ function masComun(fechas: string[]): string | null {
     }
   }
   return [...cuenta].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+/** dd/mm/aaaa -> aaaammdd, para ordenar fechas. */
+function aOrden(f: string): string {
+  const m = f.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? m[3] + m[2] + m[1] : f;
 }
 
 function escapar(t: string): string {

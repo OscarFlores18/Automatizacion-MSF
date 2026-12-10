@@ -182,6 +182,8 @@ def cuit_valido(cuit: str) -> bool:
 
 
 PREFIJO_CONVENIO = "900"
+# Números que aparecen en lugar de una inscripción real: no identifican a nadie.
+INSCRIPCIONES_GENERICAS = {"9001000000009"}
 
 
 def solo_digitos(texto: str | None) -> str:
@@ -194,9 +196,20 @@ def es_numero_convenio(inscripcion: str | None) -> bool:
     return digitos.isdigit() and digitos.startswith(PREFIJO_CONVENIO)
 
 
-def situacion_real(situacion: str | None, inscripcion: str | None) -> str | None:
-    """La situación, corregida a Convenio si el número lo delata."""
+def es_generica(inscripcion: str | None) -> bool:
+    return solo_digitos(inscripcion) in INSCRIPCIONES_GENERICAS
+
+
+def situacion_real(situacion: str | None, inscripcion: str | None, documento: str | None = None) -> str | None:
+    """La situación, corregida a Convenio (2) si el número lo delata (regla del estudio):
+
+    - Local (1) con un número que empieza con 900: es de Convenio.
+    - Local (1) que en lugar del número de inscripción tiene su propio CUIT: es Convenio o RS,
+      y los dos se informan como 2.
+    """
     if situacion == LOCAL and es_numero_convenio(inscripcion):
+        return CONVENIO
+    if situacion == LOCAL and documento and solo_digitos(inscripcion) == documento and cuit_valido(documento):
         return CONVENIO
     return situacion
 
@@ -206,10 +219,10 @@ def inscripcion_para(situacion: str | None, documento: str, inscripcion: str | N
 
     - Convenio Multilateral y Régimen Simplificado: el CUIT.
     - No inscripto: once ceros.
-    - Local: 8 dígitos + 2 verificadores, con un cero adelante. El algoritmo de
-      esos verificadores no está publicado en el diseño: solo se controla la forma.
-      Si en AGIP figura como RS (Régimen Simplificado, que desde 2020 se informa
-      como local), el número es su propio CUIT.
+    - Local: el «Nro. inscrip. IB» que muestra AGIP, completado con ceros a la izquierda
+      hasta los 11 caracteres (101567004 -> 00101567004). El algoritmo de los
+      verificadores no está publicado en el diseño: solo se controla la forma.
+      Si en AGIP figura como CM o RS se informa como Convenio (2) con el CUIT.
     """
     if situacion in (CONVENIO, REG_SIMPLIFICADO):
         return documento if cuit_valido(documento) else None
@@ -217,9 +230,9 @@ def inscripcion_para(situacion: str | None, documento: str, inscripcion: str | N
         return "0" * 11
     if situacion == LOCAL:
         digitos = solo_digitos(inscripcion)
-        if digitos == documento and cuit_valido(documento):
-            return documento
-        if re.fullmatch(r"0?[0-9]{10}", digitos) and int(digitos):
+        if digitos == documento:
+            return None  # con su CUIT no es local: es Convenio o RS (situacion_real)
+        if re.fullmatch(r"[0-9]{1,11}", digitos) and int(digitos):
             return digitos.zfill(11)
     return None
 

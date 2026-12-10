@@ -18,7 +18,7 @@ PROHIBIDO = re.compile(
 )
 # Menús que se llaman «Presentación…» pero solo llevan a otra pantalla (ARBA). Se permiten
 # solo con clic(..., menu=True) y solo si el texto es exactamente ese.
-MENU_PERMITIDO = re.compile(r"^\s*(presentaci[oó]n\s+de\s+(dd)?jj|presentaciones)\s*$", re.IGNORECASE)
+MENU_PERMITIDO = re.compile(r"^\s*(presentaci[oó]n(\s+de\s+(dd)?jj|\s+web)?|presentaciones)\s*$", re.IGNORECASE)
 
 
 class Frenado(ErrorDeUso):

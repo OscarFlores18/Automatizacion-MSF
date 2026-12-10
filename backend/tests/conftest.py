@@ -57,5 +57,8 @@ def api():
     shutil.rmtree(retenciones.CARPETA, ignore_errors=True)
     shutil.rmtree(percepciones.CARPETA, ignore_errors=True)
     servicio._cache.clear()
+    shutil.rmtree(servicio.DATOS / "salidas", ignore_errors=True)
+    shutil.rmtree(servicio.DATOS / "originales", ignore_errors=True)
+    shutil.rmtree(servicio.DATOS / "mayor", ignore_errors=True)
     with TestClient(app, base_url="http://localhost") as cliente:
         yield cliente

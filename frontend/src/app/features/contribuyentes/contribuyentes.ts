@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Alerta } from '../../shared/components/alerta';
 import { Api, explicar } from '../../core/services/api';
-import { Contribuyente, Pagina, paginaVacia } from '../../shared/models/modelos';
+import { CambioPadron, Contribuyente, Pagina, paginaVacia } from '../../shared/models/modelos';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Paginador } from '../../shared/components/paginador';
@@ -13,7 +13,7 @@ import { ToastService } from '../../core/services/toast.service';
 @Component({
   imports: [Alerta, CuitPipe, DatePipe, Encabezado, FormsModule, Paginador, RouterLink],
   template: `
-    <app-encabezado titulo="Contribuyentes" bajada="Verificá cada CUIT en AGIP y guardalo acá. Se usa en todos los períodos y reemplaza lo que diga el TXT." />
+    <app-encabezado titulo="Contribuyentes" bajada="Padrón fiscal: verificá cada CUIT en AGIP y aprobalo acá, con la fuente. Se usa en todos los períodos y reemplaza lo que diga el TXT; cada cambio queda en el historial." />
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 
@@ -39,7 +39,7 @@ import { ToastService } from '../../core/services/toast.service';
           <thead>
             <tr>
               <th>CUIT</th><th>Razón social</th><th>Situación IB</th>
-              <th>N.º de inscripción</th><th>Verificado</th><th><span class="sr-only">Acciones</span></th>
+              <th>N.º de inscripción</th><th>Aprobación</th><th><span class="sr-only">Acciones</span></th>
             </tr>
           </thead>
           <tbody>
@@ -74,13 +74,62 @@ import { ToastService } from '../../core/services/toast.service';
                     @if (c.inscripcion) { <span class="mono">{{ c.inscripcion }}</span> } @else { <span class="mf-badge mf-badge-error">Falta</span> }
                   </td>
                   <td>
-                    @if (c.verificado) { <span class="mf-badge mf-badge-ok">{{ c.verificado | date: 'dd/MM/yyyy' }}</span> } @else { <span class="mf-badge mf-badge-aviso">Sin verificar</span> }
+                    @if (c.verificado) {
+                      <span class="mf-badge mf-badge-ok" [title]="'Fuente: ' + (c.fuente || '—') + ' · Aprobó: ' + (c.responsable || '—')">Aprobado {{ c.verificado | date: 'dd/MM/yyyy' }}</span>
+                      @if (c.fuente) { <span class="mf-tenue block text-xs">{{ c.fuente }}</span> }
+                    } @else {
+                      <span class="mf-badge mf-badge-aviso" [title]="c.fuente ? 'Dato tomado de: ' + c.fuente : 'Sin datos'">Sin aprobar</span>
+                    }
                   </td>
-                  <td class="num">
-                    <button type="button" class="mf-btn mf-btn-chico" [class.mf-btn-suave]="c.verificado || (c.situacion && c.inscripcion)" [attr.aria-label]="(c.verificado ? 'Cambiar ' : 'Verificar ') + c.razon_social" (click)="editar(c)">{{ c.verificado ? 'Cambiar' : 'Verificar' }}</button>
+                  <td class="num whitespace-nowrap">
+                    <button type="button" class="mf-btn-link mr-2" [attr.aria-expanded]="verHistorial() === c.documento" [attr.aria-label]="'Historial de ' + c.razon_social" (click)="alternarHistorial(c)">Historial</button>
+                    <button type="button" class="mf-btn mf-btn-chico" [class.mf-btn-suave]="c.verificado || (c.situacion && c.inscripcion)" [attr.aria-label]="(c.verificado ? 'Cambiar ' : 'Aprobar ') + c.razon_social" (click)="editar(c)">{{ c.verificado ? 'Cambiar' : 'Aprobar' }}</button>
                   </td>
                 }
               </tr>
+              @if (editando() === c.documento) {
+                <tr class="mf-fila-activa">
+                  <td colspan="6">
+                    <div class="flex flex-wrap items-end gap-3">
+                      <label class="flex flex-col gap-1 text-xs font-semibold">Fuente de verificación
+                        <input class="mf-input !w-72" maxlength="120" placeholder="Ej.: padrón de AGIP, constancia de inscripción" [(ngModel)]="fuente" />
+                      </label>
+                      <label class="flex flex-col gap-1 text-xs font-semibold">Fecha de consulta
+                        <input class="mf-input !w-44" type="date" [(ngModel)]="consultado" />
+                      </label>
+                      <label class="flex flex-col gap-1 text-xs font-semibold">Motivo del cambio
+                        <input class="mf-input !w-72" maxlength="300" placeholder="Opcional" [(ngModel)]="motivo" (keydown.enter)="guardar(c)" />
+                      </label>
+                      <span class="mf-ayuda">Queda aprobado a tu nombre y se registra en el historial.</span>
+                    </div>
+                  </td>
+                </tr>
+              }
+              @if (verHistorial() === c.documento) {
+                <tr>
+                  <td colspan="6" class="!bg-[var(--color-fondo)]">
+                    @if (historial(); as h) {
+                      @if (h.length) {
+                        <table class="mf-tabla">
+                          <thead><tr><th>Fecha</th><th>Usuario</th><th>Campo</th><th>Antes → después</th><th>Motivo</th><th>Fuente</th></tr></thead>
+                          <tbody>
+                            @for (x of h; track $index) {
+                              <tr>
+                                <td class="whitespace-nowrap">{{ x.fecha | date: 'dd/MM/yyyy HH:mm' }}</td>
+                                <td>{{ x.usuario || '—' }}</td>
+                                <td>{{ nombresCampo[x.campo] || x.campo }}</td>
+                                <td class="mono whitespace-nowrap">{{ x.anterior ?? '(vacío)' }} → <strong>{{ x.nuevo ?? '(vacío)' }}</strong></td>
+                                <td class="text-sm">{{ x.motivo || '—' }}</td>
+                                <td class="text-sm">{{ x.fuente || '—' }}</td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      } @else { <p class="mf-sub m-0">Sin cambios registrados.</p> }
+                    } @else { <p class="mf-sub m-0">Cargando…</p> }
+                  </td>
+                </tr>
+              }
             } @empty {
               <tr>
                 <td colspan="6" class="mf-tenue">
@@ -123,10 +172,16 @@ export class Contribuyentes {
   filtros = [
     { id: 'todos', texto: 'Todos' },
     { id: 'incompletos', texto: 'Con datos faltantes' },
-    { id: 'sin_verificar', texto: 'Sin verificar' },
+    { id: 'sin_verificar', texto: 'Sin aprobar' },
   ];
   situacion = '';
   inscripcion = '';
+  fuente = '';
+  consultado = '';
+  motivo = '';
+  verHistorial = signal<string | null>(null);
+  historial = signal<CambioPadron[] | null>(null);
+  nombresCampo: Record<string, string> = { situacion: 'Situación IB', inscripcion: 'Inscripción', estado: 'Estado' };
 
   constructor() {
     this.cargar(1);
@@ -157,8 +212,30 @@ export class Contribuyentes {
   editar(c: Contribuyente) {
     this.situacion = this.esRS(c) ? 'RS' : c.situacion && c.situacion !== '5' ? c.situacion : '1';
     this.inscripcion = this.situacion === '1' ? (c.inscripcion ?? '') : '';
+    this.fuente = c.verificado ? (c.fuente ?? '') : '';
+    this.consultado = new Date().toISOString().slice(0, 10);
+    this.motivo = '';
     this.error.set([]);
     this.editando.set(c.documento);
+  }
+
+  alternarHistorial(c: Contribuyente) {
+    if (this.verHistorial() === c.documento) {
+      this.verHistorial.set(null);
+      return;
+    }
+    this.verHistorial.set(c.documento);
+    void this.cargarHistorial(c.documento);
+  }
+
+  private async cargarHistorial(documento: string) {
+    this.historial.set(null);
+    try {
+      this.historial.set(await this.api.get<CambioPadron[]>(`contribuyentes/${documento}/historial`));
+    } catch (e) {
+      this.error.set(explicar(e));
+      this.verHistorial.set(null);
+    }
   }
 
   async guardar(c: Contribuyente) {
@@ -167,7 +244,11 @@ export class Contribuyentes {
       const guardado = await this.api.put<Contribuyente>(`contribuyentes/${c.documento}`, {
         situacion: rs ? '1' : this.situacion,
         inscripcion: rs ? c.documento : this.inscripcion || null,
+        fuente: this.fuente || null,
+        motivo: this.motivo || null,
+        consultado: this.consultado || null,
       });
+      if (this.verHistorial() === c.documento) void this.cargarHistorial(c.documento);
       // Se actualiza la fila sin recargar, para no perder el lugar en la lista.
       this.datos.update((d) => ({ ...d, filas: d.filas.map((x) => (x.documento === c.documento ? guardado : x)) }));
       this.editando.set(null);
@@ -176,7 +257,7 @@ export class Contribuyentes {
       if (this.situacion === '1' && guardado.situacion === '2') {
         this.toast.ok('Guardado como Convenio Multilateral', 'El número empieza con 900: se usa el CUIT.');
       } else {
-        this.toast.ok('Contribuyente guardado', c.razon_social);
+        this.toast.ok('Contribuyente aprobado', c.razon_social);
       }
     } catch (e) {
       this.error.set(explicar(e));

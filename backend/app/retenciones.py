@@ -2,23 +2,26 @@
 
 Se presentan dos veces por mes: 1.ª quincena del 1 al 15 y 2.ª del 16 a fin de mes.
 El período se escribe AAAAMMQ: 2026112 es noviembre de 2026, 2.ª quincena.
+Todas las líneas del lote van con la fecha de cierre de la quincena: el 15 en la 1.ª y el
+último día del mes en la 2.ª (16/11/2026 -> 30/11/2026). Lo demás del renglón no se toca.
 
 Llega un TXT con una línea por comprobante, separada por «;»:
     A comprobante ; B código ; C fecha ; D alícuota ; E importe (base)
 Con él se arman:
 - el Excel de revisión: A a F, E como número, F = D × E ÷ 100 y una fila de totales;
-- el TXT con el nombre que pide ARBA (ER-<CUIT del agente>-<AAAAMMQ>-6-LOTE<n>.txt): si nadie
-  tocó las líneas es el original sin tocarle un byte; si se editaron, agregaron o sacaron líneas
-  en la página, las que quedaron igual van tal cual y las nuevas o cambiadas con el mismo formato;
+- el TXT con el nombre que pide ARBA (ER-<CUIT del agente>-<AAAAMMQ>-6-LOTE<n>.txt): cada
+  renglón como vino salvo la fecha, que pasa a la de cierre; las líneas agregadas o editadas en
+  la página van con el mismo formato;
 - el ZIP con ese TXT, que es lo que se carga por lote en ARBA.
 """
 
 from __future__ import annotations
 
+import calendar
 import io
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -64,6 +67,8 @@ class Linea:
 class Lectura:
     lineas: list[Linea]
     avisos: list[str] = field(default_factory=list)
+    # Vino un comprobante por renglón. Si no (todo en un renglón, por ejemplo), el TXT se rearma.
+    ordenado: bool = True
 
     @property
     def total_importe(self) -> Decimal:
@@ -87,14 +92,44 @@ def numero(texto: str) -> Decimal:
     return Decimal(t)
 
 
+# Un comprobante: A;B;fecha;alícuota;importe con 2 decimales. Sirve para separar los que vienen
+# pegados en un mismo renglón (el importe termina en sus 2 decimales y arranca el siguiente).
+_REGISTRO = re.compile(r"\s*([^;\r\n]+?)\s*;\s*([^;\r\n]*?)\s*;\s*(\d{1,2}/\d{1,2}/\d{4})\s*;\s*([^;\r\n]*?)\s*;\s*(-?(?:\d{1,3}(?:\.\d{3})+,\d{2}|\d{1,3}(?:,\d{3})+\.\d{2}|\d+[.,]\d{2}))")
+
+
+def registros(texto: str) -> tuple[list[str], bool]:
+    """Los comprobantes del TXT, uno por elemento, en cualquier formato: uno por renglón, varios
+    en un renglón separados por espacios, o todos pegados. Devuelve también si venía uno por renglón."""
+    salida: list[str] = []
+    ordenado = True
+    for renglon in texto.splitlines():
+        r = renglon.strip().strip("\x00\x1a")
+        if not r:
+            continue
+        if r.count(";") <= 4:
+            salida.append(renglon.rstrip("\r"))
+            continue
+        ordenado = False
+        trozos = r.split()
+        if all(x.count(";") == 4 for x in trozos):
+            salida.extend(trozos)
+            continue
+        encontrados = list(_REGISTRO.finditer(r))
+        resto = _REGISTRO.sub("", r).strip()
+        if encontrados and not resto:
+            salida.extend(";".join(m.groups()) for m in encontrados)
+        else:
+            salida.append(r)  # no se puede separar: queda el error de columnas
+    return salida, ordenado
+
+
 def leer(contenido: bytes) -> Lectura:
     texto = arciba.decodificar(contenido)
     lineas: list[Linea] = []
     errores: list[str] = []
     cientifica = 0
-    for n, cruda in enumerate(texto.splitlines(), start=1):
-        if not cruda.strip():
-            continue
+    crudas, ordenado = registros(texto)
+    for n, cruda in enumerate(crudas, start=1):
         partes = [p.strip() for p in cruda.split(";")]
         if len(partes) != 5:
             errores.append(f"Línea {n}: tiene {len(partes)} columnas y tienen que ser 5 (A;B;C;D;E).")
@@ -118,12 +153,14 @@ def leer(contenido: bytes) -> Lectura:
     if not lineas:
         raise arciba.ArchivoInvalido("El TXT de retenciones está vacío.")
     avisos = []
+    if not ordenado:
+        avisos.append(f"El TXT no traía un comprobante por renglón: se separaron {len(lineas)} comprobantes y al generar va uno por renglón.")
     if cientifica:
         avisos.append(
             f"En {cientifica} de {len(lineas)} líneas la columna A está en notación científica (p. ej. «{next(l.comprobante for l in lineas if 'E' in l.comprobante.upper())}»): "
             "el número de comprobante se perdió al abrir y guardar el TXT con Excel. Conviene pedir el TXT original."
         )
-    return Lectura(lineas, avisos)
+    return Lectura(lineas, avisos, ordenado)
 
 
 # --- Quincenas ----------------------------------------------------------------------------------
@@ -131,6 +168,36 @@ def leer(contenido: bytes) -> Lectura:
 
 def quincena_de(d: date) -> str:
     return f"{d:%Y%m}{1 if d.day <= 15 else 2}"
+
+
+def cierre(periodo: str) -> date:
+    """El último día de la quincena: el 15 en la 1.ª, fin de mes en la 2.ª."""
+    anio, mes, q = validar_periodo(periodo)
+    return date(anio, mes, 15 if q == 1 else calendar.monthrange(anio, mes)[1])
+
+
+def al_cierre(lectura: Lectura, periodo: str) -> Lectura:
+    """Pone en cada línea la fecha de cierre de la quincena (en el renglón también: solo la
+    columna C, el resto queda como vino). Avisa cuántas cambió."""
+    fin = cierre(periodo)
+    texto = f"{fin:%d/%m/%Y}"
+    lineas, cambiadas = [], 0
+    for l in lectura.lineas:
+        if l.fecha_texto == texto:
+            lineas.append(l)
+            continue
+        cambiadas += 1
+        cruda = None
+        if l.cruda is not None:
+            partes = l.cruda.split(";")
+            partes[2] = partes[2].replace(l.fecha_texto, texto, 1)
+            cruda = ";".join(partes)
+        lineas.append(replace(l, fecha_texto=texto, fecha=fin, cruda=cruda))
+    avisos = list(lectura.avisos)
+    if cambiadas:
+        cuantas = "1 línea" if cambiadas == 1 else f"{cambiadas} líneas"
+        avisos.append(f"Se pasó la fecha de {cuantas} al {texto}, cierre de la {nombre_periodo(periodo)}.")
+    return Lectura(lineas, avisos, lectura.ordenado)
 
 
 def detectar_periodo(lectura: Lectura) -> str | None:
@@ -213,17 +280,17 @@ def desde_filas(filas: list[dict], original: Lectura) -> Lectura:
         raise arciba.ArchivoInvalido("Hay filas que no se pueden usar.", errores[:50])
     if not lineas:
         raise arciba.ArchivoInvalido("No quedó ninguna línea para generar.")
-    return Lectura(lineas, original.avisos)
+    return Lectura(lineas, original.avisos, original.ordenado)
 
 
 def armar_txt(lectura: Lectura, original: Lectura, contenido: bytes) -> bytes:
     """El original sin tocar si las líneas son las mismas; si no, uno nuevo con el mismo formato."""
-    if [id(l) for l in lectura.lineas] == [id(l) for l in original.lineas]:
+    if original.ordenado and [id(l) for l in lectura.lineas] == [id(l) for l in original.lineas]:
         return contenido
-    salto = "\r\n" if b"\r\n" in contenido else "\n"
+    salto = "\n" if b"\n" in contenido and b"\r\n" not in contenido else "\r\n"
     renglones = [l.cruda or ";".join((l.comprobante, l.codigo, l.fecha_texto, l.alicuota_texto, l.importe_texto))
                  for l in lectura.lineas]
-    final = salto if contenido.rstrip(b" \t").endswith(b"\n") else ""
+    final = salto if contenido.rstrip(b" \t").endswith(b"\n") or not original.ordenado else ""
     return (salto.join(renglones) + final).encode("cp1252", errors="replace")
 
 
@@ -278,7 +345,8 @@ def armar_excel(lectura: Lectura, periodo: str | None = None) -> bytes:
 def generar(contenido: bytes, original: str, cuit: str, periodo: str, lote: int, filas: list[dict] | None = None) -> dict:
     """Guarda en datos/retenciones/<AAAAMMQ>/<fecha y hora>/ el original, el TXT con el
     nombre de ARBA, el ZIP y el Excel. Con «filas», usa las líneas como quedaron en la página.
-    Las fechas de otra quincena no frenan nada: se generan igual y queda el aviso."""
+    Las fechas de otra quincena no frenan nada: se generan igual y queda el aviso. Todas las
+    líneas salen con la fecha de cierre de la quincena (ver al_cierre)."""
     cuit = arciba.solo_digitos(cuit)
     if not arciba.cuit_valido(cuit):
         raise arciba.ArchivoInvalido("El CUIT del agente no es válido: revisalo en Configuración.")
@@ -287,10 +355,11 @@ def generar(contenido: bytes, original: str, cuit: str, periodo: str, lote: int,
         raise arciba.ArchivoInvalido("El lote va del 1 al 99.")
     del_archivo = leer(contenido)
     lectura = desde_filas(filas, del_archivo) if filas is not None else del_archivo
-    txt = armar_txt(lectura, del_archivo, contenido)
     afuera = fuera_de_periodo(lectura, periodo)
     if afuera:
-        lectura = Lectura(lectura.lineas, [*lectura.avisos, aviso_fuera(afuera, periodo)])
+        lectura = Lectura(lectura.lineas, [*lectura.avisos, aviso_fuera(afuera, periodo)], lectura.ordenado)
+    lectura = al_cierre(lectura, periodo)
+    txt = armar_txt(lectura, del_archivo, contenido)
 
     base = nombre_arba(cuit, periodo, lote)
     momento = datetime.now()

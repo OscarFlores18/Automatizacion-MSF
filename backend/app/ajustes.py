@@ -20,6 +20,11 @@ POR_DEFECTO = {
     "cuit_agente_arba": "30709250538",
     # Las alícuotas de percepción que ARBA acepta: las demás se marcan para corregir a mano.
     "alicuotas_percepcion_arba": "",
+    # Libro Mayor de ARCIBA: qué título del Excel es cada columna, si no se reconoció solo.
+    "columnas_mayor": {},
+    # Cliente al que se le descuentan las notas de crédito que no aparecen en el Libro Mayor
+    # (parte de la razón social o el CUIT).
+    "cliente_descuento_nc": "SUDAMERICANA",
 }
 _candado = threading.Lock()
 
@@ -32,6 +37,8 @@ def leer() -> dict:
     datos = {k: guardados.get(k, v) for k, v in POR_DEFECTO.items()}
     if not str(datos["representado"]).strip():
         datos["representado"] = POR_DEFECTO["representado"]  # vacío = el predeterminado
+    if not str(datos["cliente_descuento_nc"]).strip():
+        datos["cliente_descuento_nc"] = POR_DEFECTO["cliente_descuento_nc"]
     if not str(datos["cuit_agente_arba"]).strip():
         datos["cuit_agente_arba"] = POR_DEFECTO["cuit_agente_arba"]
     if not str(datos["alicuotas_percepcion_arba"]).strip():

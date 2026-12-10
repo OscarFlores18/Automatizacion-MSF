@@ -16,8 +16,19 @@ El lote sigue el «Anexo Diseño de registros de lotes de importación» de ARBA
         71     tipo de operación         A alta, B baja, M modificación
     1.1 el resto de las percepciones: igual pero sin la fecha de emisión (61 posiciones).
 
-Nombre del lote: AR-<CUIT del agente>-<AAAAMMQ>-<P7|D7>-LOTE<n>.txt (Q: 0 mensual, 1 o 2
-quincena). Va dentro de un ZIP con el mismo nombre; el ZIP lleva al final «_<hash>» que
+El que se carga en ARBA es el de 82 posiciones (lo exporta SAP), con la alícuota en el medio:
+        1-13 CUIT · 14-23 fecha · 24 tipo · 25 letra · 26-30 sucursal (5) · 31-38 emisión (8)
+        39-52 monto (14) · 53-57 alícuota «00.00» · 58-71 percepción (14) · 72-81 fecha de emisión
+        82 operación
+Puede venir un registro por renglón o todos en un renglón (separados por un espacio o pegados):
+cada registro se reconoce porque empieza con el CUIT seguido de la fecha.
+
+SAP pone mal la alícuota (p. ej. 08.00 en todas). La correcta viene en el Excel que acompaña
+al TXT (columna G, «02.50»): se cruza por sucursal y número de emisión y en el TXT se cambia
+SOLO esa columna. El resto de cada registro queda tal como vino.
+
+Las percepciones (actividad 7) son MENSUALES: el período es siempre AAAAMM0.
+Nombre del lote: AR-<CUIT del agente>-<AAAAMM0>-<P7|D7>-LOTE<n>.txt. Va dentro de un ZIP con el mismo nombre; el ZIP lleva al final «_<hash>» que
 genera GenHash, el programa de ARBA. Acá se calcula el MD5 del ZIP para ese nombre y se
 deja también el ZIP sin hash, por si hay que pasarlo por GenHash.
 
@@ -32,7 +43,7 @@ import io
 import re
 import zipfile
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -83,6 +94,13 @@ class Linea:
     fecha_emision_texto: str  # "" en el formato de 61 posiciones
     operacion: str
     cruda: str | None = None
+    alicuota_txt: str = ""  # la que va en el TXT de 82 posiciones (corregida con el Excel si hizo falta)
+    alicuota_sap: str = ""  # la que vino en el TXT, antes de corregirla
+    en_excel: bool | None = None  # None: no se cargó Excel; si no, si el registro estaba en el Excel
+
+    @property
+    def sap(self) -> bool:
+        return bool(self.alicuota_txt)
 
     @property
     def fecha(self) -> date | None:
@@ -100,16 +118,18 @@ class Linea:
         return {"linea": self.numero or None, "cuit": self.cuit, "fecha": self.fecha_texto, "tipo": self.tipo,
                 "letra": self.letra, "sucursal": self.sucursal, "emision": self.emision, "monto": f"{self.monto}",
                 "importe": f"{self.importe}", "fecha_emision": self.fecha_emision_texto, "operacion": self.operacion,
-                "alicuota": f"{a}" if a is not None else None}
+                "alicuota": f"{a}" if a is not None else None, "alicuota_txt": self.alicuota_txt or None,
+                "alicuota_sap": self.alicuota_sap or None, "en_excel": self.en_excel}
 
 
 @dataclass
 class Lectura:
     lineas: list[Linea]
-    largo: int  # 71 (con fecha de emisión) o 61
+    largo: int  # 82 (SAP, el que se carga), 71 (con fecha de emisión) o 61
     decimal: str  # el separador decimal del archivo
-    fijo: bool = True  # ancho fijo como pide ARBA (si vino separado por «;», se rearma)
+    fijo: bool = True  # un registro por renglón y de ancho fijo: si no cambió nada, va el original
     avisos: list[str] = field(default_factory=list)
+    separado: bool = False  # vino separado por «;» o tabulación: se arma de ancho fijo
 
 
 def _fecha(texto: str) -> date | None:
@@ -122,8 +142,45 @@ def _fecha(texto: str) -> date | None:
 # --- Leer -----------------------------------------------------------------------------------------
 
 
+# El comienzo de cada registro de ancho fijo: el CUIT (con o sin guiones) seguido de la fecha.
+_INICIO = re.compile(r"\d{2}-?\d{8}-?\d(?=\d{2}/\d{2}/\d{4})")
+_BASURA = " \t\r\n?\x00\x1a\ufffd"  # lo que puede quedar al final (el «??» de un salto mal convertido)
+SAP = 82
+_CORTES_SAP = [(0, 13), (13, 23), (23, 24), (24, 25), (25, 30), (30, 38), (38, 52), (52, 57), (57, 71), (71, 81), (81, 82)]
+
+
+def registros(texto: str) -> tuple[list[str], bool]:
+    """Los registros del TXT en cualquier formato: uno por renglón, varios en un renglón
+    separados por espacios o todos pegados. Devuelve también si venía uno por renglón."""
+    renglones = [r.strip(_BASURA) for r in texto.split("\n")]
+    renglones = [r for r in renglones if r]
+    if any(";" in r or "\t" in r for r in renglones):
+        salida, ordenado = [], True
+        for r in renglones:
+            sep = ";" if ";" in r else "\t"
+            if r.count(sep) > 10 and all(x.count(sep) in (8, 9) for x in r.split()):
+                salida.extend(r.split())
+                ordenado = False
+            else:
+                salida.append(r)
+        return salida, ordenado
+    salida, ordenado = [], True
+    for r in renglones:
+        inicios = [m.start() for m in _INICIO.finditer(r)]
+        if not inicios:
+            salida.append(r)  # no se reconoce: queda el error del largo
+            continue
+        if inicios[0] != 0 or len(inicios) > 1:
+            ordenado = False
+        if inicios[0] != 0 and r[: inicios[0]].strip(_BASURA):
+            salida.append(r[: inicios[0]])
+        for a, b in zip(inicios, [*inicios[1:], len(r)]):
+            salida.append(r[a:b].rstrip(_BASURA))
+    return salida, ordenado
+
+
 def _partir(cruda: str) -> list[str] | None:
-    """Los campos de un renglón de ancho fijo (61 o 71) o separado por «;» o tabulación."""
+    """Los campos de un registro de ancho fijo (61 o 71 de ARBA, 82 de SAP) o separado por «;» o tabulación."""
     for sep in (";", "\t"):
         if sep in cruda:
             partes = [p.strip() for p in cruda.split(sep)]
@@ -131,6 +188,9 @@ def _partir(cruda: str) -> list[str] | None:
                 partes.pop()
             return partes if len(partes) in (9, 10) else None
     t = cruda.rstrip("\r\n")
+    if 72 <= len(t.rstrip()) <= SAP:
+        t = t.rstrip().ljust(SAP)
+        return [t[a:b] for a, b in _CORTES_SAP]
     if len(t) not in (61, 71):
         largo = len(t.rstrip())
         if not 55 <= largo <= 71:
@@ -153,16 +213,21 @@ def leer(contenido: bytes) -> Lectura:
     largos: Counter = Counter()
     decimal = "."
     separado = False
-    for n, cruda in enumerate(texto.split("\n"), start=1):
-        cruda = cruda.rstrip("\r")
-        if not cruda.strip():
-            continue
+    crudas, ordenado = registros(texto)
+    for n, cruda in enumerate(crudas, start=1):
         partes = _partir(cruda)
         separado = separado or ";" in cruda or "\t" in cruda
         if partes is None:
-            errores.append(f"Línea {n}: tiene {len(cruda)} caracteres y el diseño de ARBA pide 71 (o 61 sin fecha de emisión).")
+            errores.append(f"Registro {n}: tiene {len(cruda)} caracteres y el diseño de ARBA pide 71 (o 61 sin fecha de emisión); el de SAP, 82.")
             continue
-        if len(partes) == 10:
+        alicuota_txt = ""
+        if len(partes) == 11:
+            cuit, fecha, tipo, letra, suc, emi, monto, alicuota_txt, importe, femision, op = partes
+            alicuota_txt = alicuota_txt.strip()
+            if not re.fullmatch(r"\d{2}[.,]\d{2}", alicuota_txt):
+                errores.append(f"Registro {n}: la alícuota «{alicuota_txt}» no es 00.00.")
+                continue
+        elif len(partes) == 10:
             cuit, fecha, tipo, letra, suc, emi, monto, importe, femision, op = partes
         else:
             cuit, fecha, tipo, letra, suc, emi, monto, importe, op = partes
@@ -176,13 +241,20 @@ def leer(contenido: bytes) -> Lectura:
             continue
         largos[len(partes)] += 1
         lineas.append(Linea(n, cuit.strip(), fecha.strip(), tipo.strip().upper(), letra.upper() if letra.strip() else " ",
-                            suc.strip(), emi.strip(), m, i, femision.strip(), op.strip().upper(), cruda))
+                            suc.strip(), emi.strip(), m, i, femision.strip(), op.strip().upper(), cruda,
+                            alicuota_txt, alicuota_txt))
     if errores:
         raise arciba.ArchivoInvalido("El TXT de percepciones tiene líneas que no se pueden leer.", errores[:50])
     if not lineas:
         raise arciba.ArchivoInvalido("El TXT de percepciones está vacío.")
-    largo = 71 if largos.most_common(1)[0][0] == 10 else 61
-    return Lectura(lineas, largo, decimal, fijo=not separado)
+    comun = largos.most_common(1)[0][0]
+    largo = {11: SAP, 10: 71, 9: 61}[comun]
+    avisos = []
+    if separado:
+        avisos.append("El TXT vino separado por «;»: al generar se arma con el ancho fijo que pide ARBA.")
+    elif not ordenado:
+        avisos.append(f"El TXT no traía un registro por renglón: se separaron {len(lineas)} y al generar va uno por renglón.")
+    return Lectura(lineas, largo, decimal, fijo=not separado and ordenado, avisos=avisos, separado=separado)
 
 
 # --- Períodos --------------------------------------------------------------------------------------
@@ -199,15 +271,13 @@ def en_periodo(d: date | None, periodo: str) -> bool:
 
 
 def detectar_periodo(lectura: Lectura) -> str | None:
-    """El mes con más fechas; si todas las de ese mes son de una quincena, esa quincena,
-    si no el mes entero (Q=0). Las de otros meses quedan como «fuera del período»."""
+    """El mes con más fechas, mensual (Q=0): la actividad 7 es el régimen general de
+    percepciones mensual. Las de otros meses quedan como «fuera del período»."""
     fechas = [l.fecha for l in lectura.lineas if l.fecha]
     meses = Counter(f"{f:%Y%m}" for f in fechas)
     if not meses:
         return None
-    mes = meses.most_common(1)[0][0]
-    quincenas = {quincena_de(f) for f in fechas if f"{f:%Y%m}" == mes}
-    return quincenas.pop() if len(quincenas) == 1 else f"{mes}0"
+    return f"{meses.most_common(1)[0][0]}0"
 
 
 def nombre_periodo(periodo: str) -> str:
@@ -218,8 +288,10 @@ def nombre_periodo(periodo: str) -> str:
 
 
 def validar_periodo(periodo: str) -> None:
-    if not PERIODO_RE.match(periodo or ""):
-        raise arciba.ArchivoInvalido("El período va como AAAAMMQ: año, mes y 0 (mensual), 1 o 2 (quincena). Por ejemplo 2026110.")
+    """Las percepciones son por mes: AAAAMM0. (PERIODO_RE acepta 1 y 2 solo para seguir
+    listando lo que se haya generado antes por quincena.)"""
+    if not PERIODO_RE.match(periodo or "") or periodo[6] != "0":
+        raise arciba.ArchivoInvalido("Las percepciones son por mes: el período va como AAAAMM0, por ejemplo 2026110 (noviembre de 2026).")
 
 
 def nombre_arba(cuit: str, periodo: str, actividad: str, lote: int) -> str:
@@ -249,6 +321,114 @@ def alicuota_valida(linea: Linea, permitidas: list[Decimal]) -> bool:
     return any(abs((linea.monto * p / 100).quantize(CENTAVO, ROUND_HALF_UP) - linea.importe) <= CENTAVO for p in permitidas)
 
 
+# --- Excel con las alícuotas correctas -------------------------------------------------------------
+
+
+@dataclass
+class FilaExcel:
+    fila: int
+    cuit: str
+    sucursal: int
+    emision: int
+    alicuota: Decimal
+    monto: Decimal | None
+    importe: Decimal | None
+
+
+def _celda_numero(valor) -> Decimal | None:
+    if valor is None or valor == "":
+        return None
+    if isinstance(valor, (int, float, Decimal)) and not isinstance(valor, bool):
+        return Decimal(str(valor))
+    try:
+        return numero(str(valor))
+    except InvalidOperation:
+        return None
+
+
+def leer_excel(contenido: bytes) -> list[FilaExcel]:
+    """El Excel que acompaña al TXT, como el de ejemplo (sin títulos o con títulos, da igual):
+    A CUIT · B fecha · C tipo y letra · D sucursal · E emisión · F monto · G alícuota «02.50»
+    · H percepción · I fecha de emisión · J operación · K alícuota en número.
+    Se toman las filas que tienen sucursal y emisión numéricas y una alícuota en G (o en K)."""
+    from openpyxl import load_workbook
+
+    try:
+        libro = load_workbook(io.BytesIO(contenido), data_only=True, read_only=True)
+    except Exception:
+        raise arciba.ArchivoInvalido("El Excel no se puede abrir: tiene que ser .xlsx.") from None
+    filas: list[FilaExcel] = []
+    hoja = libro.worksheets[0]
+    for n, valores in enumerate(hoja.iter_rows(values_only=True), start=1):
+        v = list(valores) + [None] * 11
+        suc, emi = _celda_numero(v[3]), _celda_numero(v[4])
+        alicuota = _celda_numero(v[6])
+        if alicuota is None:
+            alicuota = _celda_numero(v[10])
+        if suc is None or emi is None or alicuota is None or suc != suc.to_integral() or emi != emi.to_integral():
+            continue
+        filas.append(FilaExcel(n, str(v[0] or "").strip(), int(suc), int(emi), alicuota.quantize(CENTAVO),
+                               _celda_numero(v[5]), _celda_numero(v[7])))
+    libro.close()
+    if not filas:
+        raise arciba.ArchivoInvalido("En el Excel no se encontró ninguna fila con sucursal (D), emisión (E) y alícuota (G).")
+    return filas
+
+
+def _texto_alicuota(valor: Decimal, como: str) -> str:
+    """2.5 -> «02.50» con el mismo separador que la alícuota que vino en el TXT."""
+    texto = f"{valor:05.2f}"
+    return texto.replace(".", ",") if "," in como else texto
+
+
+def corregir_con_excel(lectura: Lectura, excel: list[FilaExcel]) -> tuple[list[Linea], list[str]]:
+    """Cambia en el TXT solo la alícuota (columna G del Excel), registro por registro.
+    El cruce es por sucursal y número de emisión; el CUIT se usa para avisar si no coincide.
+    Lo que no se puede cruzar no se toca y se avisa: no se decide solo."""
+    if lectura.largo != SAP:
+        raise arciba.ArchivoInvalido("El TXT no tiene la columna de alícuota (82 posiciones): no hay nada que corregir con el Excel.")
+    por_clave: dict[tuple[int, int], list[FilaExcel]] = {}
+    for f in excel:
+        por_clave.setdefault((f.sucursal, f.emision), []).append(f)
+    repetidas = {k for k, v in por_clave.items() if len(v) > 1}
+    usadas: set[tuple[int, int]] = set()
+    lineas, cambiadas, sin_excel, otro_cuit = [], 0, [], []
+    for l in lectura.lineas:
+        try:
+            clave = (int(l.sucursal), int(l.emision))
+        except ValueError:
+            clave = None
+        if clave is None or clave not in por_clave or clave in repetidas:
+            sin_excel.append(l)
+            lineas.append(replace(l, en_excel=False))
+            continue
+        usadas.add(clave)
+        f = por_clave[clave][0]
+        if f.cuit and not arciba.solo_digitos(l.cuit).startswith(arciba.solo_digitos(f.cuit)):
+            otro_cuit.append(f"fila {f.fila} ({f.cuit} contra {l.cuit})")
+        nueva = _texto_alicuota(f.alicuota, l.alicuota_sap or l.alicuota_txt)
+        if nueva != (l.alicuota_sap or l.alicuota_txt):
+            cambiadas += 1  # contra la que vino en el TXT (las filas de la página pueden venir ya corregidas)
+        if nueva == l.alicuota_txt:
+            lineas.append(replace(l, en_excel=True))
+            continue
+        cruda = l.cruda[:52] + nueva + l.cruda[57:] if l.cruda is not None and len(l.cruda) == SAP else None
+        lineas.append(replace(l, alicuota_txt=nueva, cruda=cruda, en_excel=True))
+    avisos = [f"Se corrigió la alícuota de {cambiadas} de {len(lineas)} registros con la columna G del Excel."]
+    if sin_excel:
+        detalle = ", ".join(f"{l.sucursal}-{l.emision}" for l in sin_excel[:10])
+        avisos.append(f"{len(sin_excel)} registros del TXT no están en el Excel (sucursal-emisión: {detalle}"
+                      f"{' y más' if len(sin_excel) > 10 else ''}): quedan con la alícuota que trajo el TXT.")
+    if repetidas:
+        avisos.append(f"En el Excel hay comprobantes repetidos ({', '.join(f'{s}-{e}' for s, e in sorted(repetidas)[:10])}): no se usaron.")
+    sobran = [f for f in excel if (f.sucursal, f.emision) not in usadas and (f.sucursal, f.emision) not in repetidas]
+    if sobran:
+        avisos.append(f"{len(sobran)} filas del Excel no están en el TXT (filas {', '.join(str(f.fila) for f in sobran[:10])}).")
+    if otro_cuit:
+        avisos.append(f"En {len(otro_cuit)} comprobantes el CUIT del Excel no coincide con el del TXT: {'; '.join(otro_cuit[:5])}.")
+    return lineas, avisos
+
+
 # --- Controles del diseño de registro --------------------------------------------------------------
 
 
@@ -269,8 +449,9 @@ def observar(linea: Linea, periodo: str | None, permitidas: list[Decimal]) -> li
         obs.append("El tipo de comprobante va F, R, C, D, V, E, H o I.")
     if linea.letra not in ("A", "B", "C", " "):
         obs.append("La letra va A, B, C o en blanco.")
-    if not re.fullmatch(r"\d{1,4}", linea.sucursal) or not int(linea.sucursal):
-        obs.append("La sucursal tiene que ser un número mayor a cero (hasta 4 cifras).")
+    cifras = 5 if linea.sap else 4
+    if not re.fullmatch(rf"\d{{1,{cifras}}}", linea.sucursal) or not int(linea.sucursal):
+        obs.append(f"La sucursal tiene que ser un número mayor a cero (hasta {cifras} cifras).")
     if not re.fullmatch(r"\d{1,8}", linea.emision) or not int(linea.emision):
         obs.append("El número de emisión tiene que ser mayor a cero (hasta 8 cifras).")
     if linea.tipo in CREDITO:
@@ -278,8 +459,16 @@ def observar(linea: Linea, periodo: str | None, permitidas: list[Decimal]) -> li
             obs.append("En una nota de crédito el monto va en cero o negativo y la percepción en negativo.")
     elif linea.monto <= 0 or linea.importe <= 0:
         obs.append("El monto y la percepción tienen que ser mayores a cero (solo las notas de crédito van en negativo).")
-    if abs(linea.monto) >= Decimal("100000000") or abs(linea.importe) >= Decimal("10000000"):
+    tope_monto, tope_importe = (Decimal("1e10"), Decimal("1e10")) if linea.sap else (Decimal("100000000"), Decimal("10000000"))
+    if abs(linea.monto) >= tope_monto or abs(linea.importe) >= tope_importe:
         obs.append("El importe no entra en el largo del diseño de ARBA.")
+    if linea.sap and linea.alicuota is not None:
+        try:
+            del_txt = numero(linea.alicuota_txt)
+        except InvalidOperation:
+            del_txt = None
+        if del_txt is None or abs(del_txt - linea.alicuota) > CENTAVO:
+            obs.append(f"La alícuota del TXT ({linea.alicuota_txt}) no da con percepción ÷ monto ({linea.alicuota}): cargá el Excel para corregirla.")
     if linea.fecha_emision_texto:
         emision = _fecha(linea.fecha_emision_texto)
         if emision is None:
@@ -315,8 +504,17 @@ def desde_filas(filas: list, original: Lectura | None) -> list[Linea]:
             errores.append(f"Fila {i}: el monto o la percepción no es un número.")
             continue
         n = f.get("linea") if isinstance(f.get("linea"), int) else 0
+        alicuota_txt = str(f.get("alicuota_txt") or "").strip()
+        if alicuota_txt and not re.fullmatch(r"\d{2}[.,]\d{2}", alicuota_txt):
+            errores.append(f"Fila {i}: la alícuota va como 00.00.")
+            continue
+        if not alicuota_txt and original is not None and original.largo == SAP:
+            # Una línea agregada en el TXT de SAP: la alícuota sale de percepción ÷ monto.
+            calculada = (importe / monto * 100).quantize(CENTAVO, ROUND_HALF_UP) if monto else Decimal("0")
+            alicuota_txt = _texto_alicuota(abs(calculada), "," if original.decimal == "," else ".")
         nueva = Linea(n, texto["cuit"], texto["fecha"], texto["tipo"].upper(), texto["letra"].upper() or " ",
-                      texto["sucursal"], texto["emision"], monto, importe, texto["fecha_emision"], texto["operacion"].upper())
+                      texto["sucursal"], texto["emision"], monto, importe, texto["fecha_emision"], texto["operacion"].upper(),
+                      None, alicuota_txt, str(f.get("alicuota_sap") or alicuota_txt).strip())
         previa = por_numero.get(n)
         if previa and _igual(previa, nueva):
             lineas.append(previa)
@@ -328,7 +526,8 @@ def desde_filas(filas: list, original: Lectura | None) -> list[Linea]:
 
 
 def _igual(a: Linea, b: Linea) -> bool:
-    campos = ("cuit", "fecha_texto", "tipo", "letra", "sucursal", "emision", "monto", "importe", "fecha_emision_texto", "operacion")
+    campos = ("cuit", "fecha_texto", "tipo", "letra", "sucursal", "emision", "monto", "importe", "fecha_emision_texto", "operacion",
+              "alicuota_txt")
     return all(getattr(a, c) == getattr(b, c) for c in campos)
 
 
@@ -351,6 +550,11 @@ def _importe(valor: Decimal, largo: int, decimal: str) -> str:
 
 
 def renglon(l: Linea, largo: int, decimal: str) -> str:
+    if largo == SAP:
+        return (l.cuit.ljust(13)[:13] + l.fecha_texto.ljust(10)[:10] + (l.tipo or " ")[:1] + (l.letra or " ")[:1]
+                + l.sucursal.zfill(5)[-5:] + l.emision.zfill(8)[-8:] + _importe(l.monto, 14, decimal)
+                + (l.alicuota_txt or "00.00").rjust(5, "0")[-5:] + _importe(l.importe, 14, decimal)
+                + (l.fecha_emision_texto or l.fecha_texto).ljust(10)[:10] + (l.operacion or "A")[:1])
     texto = (l.cuit.ljust(13)[:13] + l.fecha_texto.ljust(10)[:10] + (l.tipo or " ")[:1] + (l.letra or " ")[:1]
              + l.sucursal.zfill(4)[-4:] + l.emision.zfill(8)[-8:] + _importe(l.monto, 12, decimal) + _importe(l.importe, 11, decimal))
     if largo == 71:
@@ -362,10 +566,10 @@ def armar_txt(lineas: list[Linea], original: Lectura, contenido: bytes) -> bytes
     """El original sin tocar si las líneas son las mismas; si no, con el diseño de ARBA."""
     if original.fijo and [id(l) for l in lineas] == [id(l) for l in original.lineas]:
         return contenido
-    salto = "\r\n" if b"\r\n" in contenido else "\n"
-    renglones = [l.cruda if original.fijo and l.cruda is not None and len(l.cruda) == original.largo else renglon(l, original.largo, original.decimal)
+    salto = "\n" if b"\n" in contenido and b"\r\n" not in contenido else "\r\n"
+    renglones = [l.cruda if not original.separado and l.cruda is not None and len(l.cruda) == original.largo else renglon(l, original.largo, original.decimal)
                  for l in lineas]
-    final = salto if contenido.rstrip(b" \t").endswith(b"\n") else ""
+    final = salto if contenido.rstrip(b" \t").endswith(b"\n") or not original.fijo else ""
     return (salto.join(renglones) + final).encode("cp1252", errors="replace")
 
 
@@ -433,17 +637,19 @@ def resumen(lineas: list[Linea], periodo: str | None, permitidas: list[Decimal])
     }
 
 
-def revisar(contenido: bytes, permitidas_texto: str) -> dict:
+def revisar(contenido: bytes, permitidas_texto: str, excel: bytes | None = None) -> dict:
     lectura = leer(contenido)
     periodo = detectar_periodo(lectura)
     avisos = list(lectura.avisos)
-    if not lectura.fijo:
-        avisos.append("El TXT vino separado por «;»: al generar se arma con el ancho fijo que pide ARBA.")
-    return {**resumen(lectura.lineas, periodo, alicuotas(permitidas_texto)), "largo": lectura.largo, "avisos": avisos}
+    lineas = lectura.lineas
+    if excel is not None:
+        lineas, mas = corregir_con_excel(lectura, leer_excel(excel))
+        avisos += mas
+    return {**resumen(lineas, periodo, alicuotas(permitidas_texto)), "largo": lectura.largo, "avisos": avisos}
 
 
 def generar(contenido: bytes, original: str, cuit: str, periodo: str, actividad: str, lote: int,
-            filas: list | None, permitidas_texto: str) -> dict:
+            filas: list | None, permitidas_texto: str, excel: bytes | None = None) -> dict:
     """Guarda en datos/percepciones/<AAAAMMQ>/<fecha y hora>/ el original, el TXT, el ZIP sin
     hash (para GenHash), el ZIP con el hash en el nombre y el Excel. Las observaciones no
     frenan nada: se avisan y quedan marcadas en naranja en el Excel."""
@@ -460,6 +666,9 @@ def generar(contenido: bytes, original: str, cuit: str, periodo: str, actividad:
     lineas = desde_filas(filas, del_archivo) if filas is not None else del_archivo.lineas
     if not lineas:
         raise arciba.ArchivoInvalido("No quedó ninguna línea para generar.")
+    avisos_excel: list[str] = []
+    if excel is not None:
+        lineas, avisos_excel = corregir_con_excel(Lectura(lineas, del_archivo.largo, del_archivo.decimal), leer_excel(excel))
     txt = armar_txt(lineas, del_archivo, contenido)
 
     base = nombre_arba(cuit, periodo, actividad, lote)
@@ -477,7 +686,7 @@ def generar(contenido: bytes, original: str, cuit: str, periodo: str, actividad:
     (carpeta / f"Percepciones {periodo}.xlsx").write_bytes(armar_excel(lineas, periodo, permitidas))
     datos = resumen(lineas, periodo, permitidas)
     con_obs = sum(1 for o in datos["observaciones"] if o)
-    avisos = [f"{con_obs} líneas tienen observaciones: quedaron en naranja en el Excel."] if con_obs else []
+    avisos = avisos_excel + ([f"{con_obs} líneas tienen observaciones: quedaron en naranja en el Excel."] if con_obs else [])
     return {"carpeta": carpeta.name, **datos, "avisos": avisos, "txt": f"{base}.txt", "zip": f"{base}_{md5}.zip",
             "zip_sin_hash": f"{base} (sin hash).zip", "md5": md5, "editado": txt != contenido}
 

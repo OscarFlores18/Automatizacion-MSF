@@ -37,7 +37,7 @@ def test_flujo_completo(api):
     assert resumen["totales"]["estimado"] == "65.00"  # 75 − 10; la pendiente no descuenta
     assert api.post(f"{url}/generar").status_code == 409
 
-    r = api.put(f"/api/contribuyentes/{CUIT_LOCAL}", json={"situacion": "1", "inscripcion": "123"})
+    r = api.put(f"/api/contribuyentes/{CUIT_LOCAL}", json={"situacion": "1", "inscripcion": "000"})
     assert r.status_code == 409
     r = api.put(f"/api/contribuyentes/{CUIT_LOCAL}", json={"situacion": "1", "inscripcion": "12345678-90"})
     assert r.json()["inscripcion"] == "01234567890"
@@ -58,7 +58,8 @@ def test_flujo_completo(api):
     assert libro["Contribuyentes"]["A2"].value in (CUIT_CM, CUIT_LOCAL, CUIT_OTRO)  # texto, no número
     movimientos = libro["Movimientos"]
     assert movimientos["A1"].font.bold and not movimientos["A2"].font.bold
-    assert movimientos["I2"].value == 1210 and movimientos["I2"].number_format == "#,##0.00"
+    assert movimientos["B2"].value == "Sin mayor"
+    assert movimientos["J2"].value == 1210 and movimientos["J2"].number_format == "#,##0.00"
 
 
 def test_nc_busca_en_meses_anteriores_y_no_adivina(api):
@@ -127,9 +128,12 @@ def test_local_rs_y_convenio_por_900(api):
     contribuyentes = {c["documento"]: c for c in api.get("/api/contribuyentes").json()["filas"]}
     assert (contribuyentes[CUIT_LOCAL]["situacion"], contribuyentes[CUIT_LOCAL]["inscripcion"]) == ("2", CUIT_LOCAL)
 
-    # Local que en AGIP figura como RS: va su CUIT.
+    # Cargado como local con su propio CUIT (en AGIP figura CM o RS): se informa como 2.
     r = api.put(f"/api/contribuyentes/{CUIT_OTRO}", json={"situacion": "1", "inscripcion": CUIT_OTRO})
-    assert (r.json()["situacion"], r.json()["inscripcion"]) == ("1", CUIT_OTRO)
+    assert (r.json()["situacion"], r.json()["inscripcion"]) == ("2", CUIT_OTRO)
+    # Local con el Nro. inscrip. IB de 9 cifras: se completa con ceros.
+    r = api.put(f"/api/contribuyentes/{CUIT_OTRO}", json={"situacion": "1", "inscripcion": "101567004"})
+    assert (r.json()["situacion"], r.json()["inscripcion"]) == ("1", "00101567004")
     # Cargado a mano como local con un número 900: queda como convenio.
     r = api.put(f"/api/contribuyentes/{CUIT_OTRO}", json={"situacion": "1", "inscripcion": "900-123456-7"})
     assert (r.json()["situacion"], r.json()["inscripcion"]) == ("2", CUIT_OTRO)

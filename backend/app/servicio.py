@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -15,10 +17,16 @@ from sqlalchemy.orm import Session
 
 from . import arciba, planilla
 from .arciba import Problema, Registro
-from .db import DATOS, Archivo, Contribuyente, Operacion, Periodo
+from .db import DATOS, Archivo, CambioContribuyente, Contribuyente, Operacion, Periodo, usuario_actual
 
 ENCONTRADA, CON_DIFERENCIAS, NO_ENCONTRADA = "encontrada", "con_diferencias", "no_encontrada"
+# De qué mes es la operación que anula una NC, contra el período que se presenta.
+MISMO, ANTERIOR, ANTIGUA, POSTERIOR = "mismo", "anterior", "antigua", "posterior"
+ANTIGUEDADES = {MISMO: "Mismo período", ANTERIOR: "Período inmediato anterior",
+                ANTIGUA: "Períodos anteriores", POSTERIOR: "Período posterior"}
+MANIFIESTO = "manifiesto.json"
 TIPOS_RP = ("RP", "P", "R")  # archivos que traen percepciones o retenciones
+MAYOR = "LM"  # Libro Mayor de ARCIBA (Excel de SAP): no va al TXT, es un control
 LOTE = 500  # SQLite limita la cantidad de parámetros por consulta
 
 
@@ -39,13 +47,19 @@ class NotaCredito:
     detalle: str
     decision: str | None
     nota: str | None
+    antiguedad: str | None = None
+    periodo_factura: str | None = None  # «AAAA-MM» de la operación que anula
 
     @property
     def incluida(self) -> bool | None:
-        """True/False si ya está resuelto; None si falta que alguien decida."""
+        """True/False si ya está resuelto; None si falta que alguien decida.
+
+        Una NC sobre una operación anterior al período inmediato anterior la decide siempre
+        una persona: e-ARCIBA no admite algunas de esas.
+        """
         if self.decision:
             return self.decision == "incluir"
-        return True if self.estado == ENCONTRADA else None
+        return True if self.estado == ENCONTRADA and self.antiguedad != ANTIGUA else None
 
 
 @dataclass
@@ -55,6 +69,8 @@ class Evaluacion:
     problemas: list[dict] = field(default_factory=list)
     documentos: set[str] = field(default_factory=set)
     reemplazos: int = 0
+    # Cada campo del TXT que se cambió: línea, valor original, valor corregido y motivo.
+    cambios: list[dict] = field(default_factory=list)
     # Lo que vino del archivo (SAP) para cada CUIT con datos que no coinciden o sin verificar.
     del_archivo: dict[str, dict] = field(default_factory=dict)
 
@@ -124,6 +140,8 @@ def detectar_periodo(contenido: bytes, tipo: str) -> dict:
 
     Si trae fechas de más de un mes, se devuelven todos: decide la persona.
     """
+    if tipo == MAYOR:
+        return _periodo_del_mayor(contenido)
     lineas, _ = _lineas_de(contenido, tipo)
     campo = "fecha_nc" if tipo == "NC" else "fecha"
     meses: Counter[str] = Counter()
@@ -140,6 +158,21 @@ def detectar_periodo(contenido: bytes, tipo: str) -> dict:
         "meses": [{"periodo": m, "lineas": n} for m, n in sorted(meses.items())],
         "sin_fecha": sin_fecha,
     }
+
+
+def _periodo_del_mayor(contenido: bytes) -> dict:
+    """El mes con más movimientos del Libro Mayor (puede traer el mes anterior o el saldo)."""
+    from . import ajustes, mayor
+
+    try:
+        libro = mayor.leer(contenido, ajustes.leer()["columnas_mayor"])
+    except arciba.ArchivoInvalido:
+        return {"lineas": 0, "periodo": None, "meses": [], "sin_fecha": 0}  # columnas a elegir después
+    meses = Counter(f"{m.fecha:%Y-%m}" for m in libro.movimientos)
+    # Con empate gana el más nuevo: el mayor del mes suele arrastrar movimientos del anterior.
+    periodo = max(meses, key=lambda m: (meses[m], m)) if meses else None
+    return {"lineas": len(libro.movimientos), "periodo": periodo,
+            "meses": [{"periodo": m, "lineas": n} for m, n in sorted(meses.items())], "sin_fecha": 0}
 
 
 def _lineas_de(contenido: bytes, tipo: str) -> tuple[list[tuple[int, str]], int]:
@@ -168,9 +201,11 @@ def cargar_archivo(s: Session, periodo_id: str, tipo: str, nombre: str, contenid
     registros = [(n, texto, arciba.separar(texto, "RP" if tipo != "NC" else "NC")) for n, texto in lineas]
 
     nombre = re.sub(r"[^\w.\- ]", "_", Path(nombre).name)[-120:] or "archivo.txt"
-    carpeta = DATOS / "originales" / periodo_id
+    carpeta = carpeta_originales(periodo_id)
     carpeta.mkdir(parents=True, exist_ok=True)
-    (carpeta / f"{datetime.now():%Y-%m-%d_%H%M%S_%f}_{tipo}_{nombre}").write_bytes(contenido)
+    guardado = f"{datetime.now():%Y-%m-%d_%H%M%S_%f}_{tipo}_{nombre}"
+    (carpeta / guardado).write_bytes(contenido)
+    huella = hashlib.sha256(contenido).hexdigest()
 
     with candado:
         del_periodo = select(Archivo.id).where(Archivo.periodo_id == periodo_id)
@@ -187,11 +222,13 @@ def cargar_archivo(s: Session, periodo_id: str, tipo: str, nombre: str, contenid
         for vacio in s.scalars(
             select(Archivo).where(
                 Archivo.periodo_id == periodo_id,
+                Archivo.tipo != MAYOR,  # el Libro Mayor no tiene líneas en el TXT
                 ~select(Operacion.id).where(Operacion.archivo_id == Archivo.id).exists(),
             )
         ).all():
             s.delete(vacio)
-        archivo = Archivo(periodo_id=periodo_id, tipo=tipo, nombre=nombre)
+        archivo = Archivo(periodo_id=periodo_id, tipo=tipo, nombre=nombre, sha256=huella, tamanio=len(contenido),
+                          usuario=usuario_actual(), guardado=guardado)
         s.add(archivo)
         s.flush()
         s.execute(
@@ -203,9 +240,294 @@ def cargar_archivo(s: Session, periodo_id: str, tipo: str, nombre: str, contenid
             ],
         )
         if tipo != "NC":
-            _registrar_contribuyentes(s, [r for _, _, r in registros])
+            _registrar_contribuyentes(s, [r for _, _, r in registros], f"Archivo {nombre}")
         _guardar(s)
-    return {"lineas": len(registros), "ignoradas": ignoradas}
+    return {"lineas": len(registros), "ignoradas": ignoradas, "sha256": huella}
+
+
+def cargar_mayor(s: Session, periodo_id: str, nombre: str, contenido: bytes) -> dict:
+    """Guarda el Libro Mayor tal cual y reemplaza el anterior del período.
+
+    Se guarda aunque no se reconozcan las columnas: después se eligen a mano en la pantalla."""
+    from . import mayor
+
+    buscar_periodo(s, periodo_id)
+    if contenido[:4] not in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
+        raise arciba.ArchivoInvalido("El Libro Mayor tiene que ser un Excel (.xlsx).")
+    nombre = re.sub(r"[^\w.\- ]", "_", Path(nombre).name)[-120:] or "libro_mayor.xlsx"
+    carpeta = carpeta_originales(periodo_id)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    guardado = f"{datetime.now():%Y-%m-%d_%H%M%S_%f}_{MAYOR}_{nombre}"
+    (carpeta / guardado).write_bytes(contenido)
+    huella = hashlib.sha256(contenido).hexdigest()
+    with candado:
+        for viejo in s.scalars(select(Archivo).where(Archivo.periodo_id == periodo_id, Archivo.tipo == MAYOR)).all():
+            s.delete(viejo)
+        s.add(Archivo(periodo_id=periodo_id, tipo=MAYOR, nombre=nombre, sha256=huella, tamanio=len(contenido),
+                      usuario=usuario_actual(), guardado=guardado))
+        _guardar(s)
+    mayor.elegir_pago(periodo_id, None)  # otro mayor: el pago se vuelve a confirmar
+    mayor.decidir(periodo_id, "descuento", None)  # y las líneas del cliente se vuelven a buscar
+    try:
+        movimientos = len(leer_mayor(s, periodo_id).movimientos)
+    except arciba.ArchivoInvalido:
+        movimientos = None  # faltan elegir las columnas
+    return {"lineas": movimientos or 0, "ignoradas": 0, "sha256": huella, "columnas_reconocidas": movimientos is not None}
+
+
+def leer_mayor(s: Session, periodo_id: str):
+    from . import ajustes, mayor
+
+    a = s.scalar(select(Archivo).where(Archivo.periodo_id == periodo_id, Archivo.tipo == MAYOR).order_by(Archivo.id.desc()))
+    if not a:
+        raise NoExiste("Todavía no se cargó el Libro Mayor de este período.")
+    ruta, _ = original(s, periodo_id, a.id)
+    return mayor.leer(ruta.read_bytes(), ajustes.leer()["columnas_mayor"])
+
+
+def analizar_mayor(s: Session, periodo_id: str) -> dict:
+    """El cruce del Libro Mayor con el TXT, o el error de lectura con los títulos para elegir columnas."""
+    from . import mayor
+
+    a = s.scalar(select(Archivo).where(Archivo.periodo_id == periodo_id, Archivo.tipo == MAYOR).order_by(Archivo.id.desc()))
+    if not a:
+        return {"cargado": False}
+    archivo = {"id": a.id, "nombre": a.nombre, "cargado": a.cargado, "sha256": a.sha256, "usuario": a.usuario}
+    try:
+        libro = leer_mayor(s, periodo_id)
+    except mayor.MayorInvalido as e:
+        return {"cargado": True, "archivo": archivo, "error": str(e), "detalles": e.detalles, "titulos": e.titulos}
+    except arciba.ArchivoInvalido as e:
+        return {"cargado": True, "archivo": archivo, "error": str(e), "detalles": e.detalles, "titulos": []}
+    ev = evaluar(s, periodo_id)
+    anterior = periodo_anterior(periodo_id)
+    total_anterior = None
+    if s.scalar(select(Archivo.id).where(Archivo.periodo_id == anterior, Archivo.tipo != MAYOR).limit(1)):
+        total_anterior = totales(evaluar(s, anterior))["estimado"]
+    analisis = mayor.analizar(libro, periodo_id, ev.operaciones, ev.notas, total_anterior,
+                              mayor.decisiones(periodo_id).get("pago"))
+    return {"cargado": True, "archivo": archivo, "error": None, **analisis}
+
+
+def lineas_en_mayor(s: Session, periodo_id: str) -> set[tuple[str, int]] | None:
+    """(archivo, línea) del TXT que aparecen en el Libro Mayor; None si no hay mayor para cruzar."""
+    analisis = analizar_mayor(s, periodo_id)
+    if not analisis.get("cargado") or analisis.get("error"):
+        return None
+    return {tuple(x) for x in analisis["lineas_en_mayor"]}
+
+
+def importe_ar(texto: str) -> str:
+    """«1510000.00» -> «1.510.000,00»."""
+    return f"{Decimal(texto):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def depurar(s: Session, periodo_id: str) -> dict:
+    """El TXT depurado con el Libro Mayor (ver depuracion.py). Necesita el mayor leído."""
+    from . import ajustes, depuracion, mayor
+
+    analisis = analizar_mayor(s, periodo_id)
+    if not analisis.get("cargado"):
+        raise ErrorDeUso("Primero cargá el Libro Mayor de este período.")
+    if analisis.get("error"):
+        raise ErrorDeUso("El Libro Mayor no se pudo leer: elegí las columnas en la pantalla del Libro Mayor.")
+    ev = evaluar(s, periodo_id)
+    resultado = depuracion.depurar(analisis, ev, contribuyentes_de(s, ev.documentos),
+                                   ajustes.leer()["cliente_descuento_nc"], mayor.decisiones(periodo_id).get("descuento"))
+    avisos = []
+    if analisis["pago"]["elegido"] is None:
+        avisos.append("Falta confirmar cuál es el pago del mes anterior en el Libro Mayor.")
+    d = resultado["descuento"]
+    if d["estado"] == "sin_combinacion":
+        avisos.append(f"Ninguna combinación de líneas de {resultado['cliente']} suma exactamente "
+                      f"{importe_ar(d['objetivo'])}: elegilas a mano.")
+    elif d["estado"] == "sin_lineas":
+        avisos.append(f"En el TXT no hay líneas de «{resultado['cliente']}» para descontar las notas de crédito.")
+    elif d["estado"] == "manual" and d["diferencia"] != "0.00":
+        avisos.append(f"Las líneas elegidas a mano suman {importe_ar(d['suma_elegidas'])} y las notas no encontradas "
+                      f"{importe_ar(d['objetivo'])}.")
+    if resultado["a_verificar"]:
+        avisos.append(f"{len(resultado['a_verificar'])} contribuyentes locales (1) sin verificar en AGIP.")
+    if resultado["totales"]["notas_pendientes"]:
+        avisos.append(f"{resultado['totales']['notas_pendientes']} notas de crédito del TXT sin decidir: no van al TXT final.")
+    if ev.errores:
+        avisos.append(f"El TXT tiene {ev.errores} errores de formato (ver Validaciones).")
+    resultado["avisos"] = avisos
+    resultado["pago"] = analisis["pago"]
+    resultado["control_mayor"] = {**analisis["a_pagar"], "saldo_anterior": analisis["saldo_anterior"]}
+    return resultado
+
+
+def impedimentos_depurado(resultado: dict) -> list[str]:
+    """Por qué el TXT final todavía no se puede subir a e-ARCIBA (vacío = se puede)."""
+    motivos = []
+    errores = sorted({f"Línea {linea}: {p.mensaje}" for linea, r in resultado["final_rp"]
+                      for p in arciba.validar_rp(r) if p.nivel == "error"})
+    if errores:
+        motivos.append(f"El TXT final tiene {len(errores)} errores de formato. " + " · ".join(errores[:3]))
+    if resultado["a_verificar"]:
+        motivos.append(f"Faltan verificar en AGIP {len(resultado['a_verificar'])} contribuyentes locales (1).")
+    d = resultado["descuento"]
+    if d["estado"] == "sin_combinacion" or (d["estado"] in ("exacta", "manual") and d["diferencia"] != "0.00"):
+        motivos.append("Las líneas descontadas al cliente no suman lo mismo que las notas de crédito no encontradas.")
+    if resultado["totales"]["notas_pendientes"]:
+        motivos.append("Hay notas de crédito del TXT sin decidir (Conciliación).")
+    if not resultado["final_rp"]:
+        motivos.append("El TXT final no tiene líneas.")
+    return motivos
+
+
+def huella_depurado(resultado: dict) -> str:
+    """Identifica el TXT final (percepciones/retenciones y notas): cambia si cambia cualquier byte."""
+    rp = arciba.armar_archivo([r for _, r in resultado["final_rp"]], "RP") if resultado["final_rp"] else b""
+    nc = arciba.armar_archivo([r for _, r in resultado["final_nc"]], "NC") if resultado["final_nc"] else b""
+    return hashlib.sha256(rp + b"\0" + nc).hexdigest()
+
+
+def aprobacion(periodo_id: str, resultado: dict) -> dict:
+    """La aprobación de una persona vale solo para el TXT final que vio: si después cambia algo
+    (una categoría, el descuento, el pago, otro archivo), deja de valer y hay que aprobar de nuevo."""
+    from . import mayor
+
+    guardada = mayor.decisiones(periodo_id).get("aprobacion")
+    actual = huella_depurado(resultado)
+    return {
+        "aprobada": bool(guardada),
+        "vigente": bool(guardada) and guardada.get("huella") == actual,
+        "fecha": guardada.get("fecha") if guardada else None,
+        "usuario": guardada.get("usuario") if guardada else None,
+        "huella": actual[:12],
+        "lineas": guardada.get("lineas") if guardada else None,
+        "total": guardada.get("total") if guardada else None,
+    }
+
+
+# --- El OK de cada paso de la revisión ---------------------------------------------------------
+# Una persona revisa cada paso y da el OK; recién ahí se habilita el siguiente. El OK vale para lo
+# que vio: si después cambia algo de ese paso (o de uno anterior), deja de valer.
+
+PASOS_REVISION = ("conciliacion", "calculo", "clasificacion", "archivos")
+NOMBRE_PASO = {"conciliacion": "Conciliación", "calculo": "Cálculo del período",
+               "clasificacion": "Clasificación", "archivos": "Archivos finales"}
+
+
+def _hash(*partes) -> str:
+    return hashlib.sha256(json.dumps(partes, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def huellas_pasos(resultado: dict) -> dict[str, str]:
+    marcas = sorted((e["archivo"], e["linea"], e["color"]) for e in resultado["eliminadas"])
+    mayor = sorted((m["fila"], m["color"]) for m in resultado.get("mayor", []) if m["color"])
+    conciliacion = _hash(marcas, mayor, resultado["pago"]["elegido"], resultado["descuento"]["elegidas"])
+    t = resultado["totales"]
+    return {
+        "conciliacion": conciliacion,
+        "calculo": _hash(conciliacion, t["final_rp"], t["final_nc"], t["final_a_pagar"]),
+        "clasificacion": _hash([(d["linea"], d["situacion"], d["inscripcion"]) for d in resultado["final_detalle"]]),
+        "archivos": huella_depurado(resultado),
+    }
+
+
+def revision(periodo_id: str, resultado: dict) -> dict:
+    """Por paso: si tiene OK, si sigue valiendo (nada cambió y el anterior también vale), cuándo y quién."""
+    from . import mayor
+
+    guardadas = mayor.decisiones(periodo_id).get("revision") or {}
+    huellas = huellas_pasos(resultado)
+    salida, anterior = {}, True
+    for paso in PASOS_REVISION:
+        g = guardadas.get(paso)
+        vigente = bool(g) and anterior and g.get("huella") == huellas[paso]
+        salida[paso] = {"ok": bool(g), "vigente": vigente, "fecha": g.get("fecha") if g else None,
+                        "usuario": g.get("usuario") if g else None}
+        anterior = vigente
+    return salida
+
+
+def dar_ok(s: Session, periodo_id: str, paso: str) -> dict:
+    from . import mayor
+
+    resultado = depurar(s, periodo_id)
+    actual = revision(periodo_id, resultado)
+    i = PASOS_REVISION.index(paso)
+    if i and not actual[PASOS_REVISION[i - 1]]["vigente"]:
+        raise ErrorDeUso(f"Primero revisá {NOMBRE_PASO[PASOS_REVISION[i - 1]]} y dale el OK.")
+    guardadas = mayor.decisiones(periodo_id).get("revision") or {}
+    guardadas[paso] = {"huella": huellas_pasos(resultado)[paso], "fecha": datetime.now().isoformat(timespec="seconds"),
+                       "usuario": usuario_actual()}
+    mayor.decidir(periodo_id, "revision", guardadas)
+    return revision(periodo_id, resultado)
+
+
+def retirar_ok(periodo_id: str, paso: str) -> None:
+    from . import mayor
+
+    guardadas = mayor.decisiones(periodo_id).get("revision") or {}
+    guardadas.pop(paso, None)
+    mayor.decidir(periodo_id, "revision", guardadas)
+
+
+def aprobar_depurado(s: Session, periodo_id: str) -> dict:
+    from . import mayor
+
+    resultado = depurar(s, periodo_id)
+    sin_ok = [NOMBRE_PASO[p] for p, r in revision(periodo_id, resultado).items() if not r["vigente"]]
+    if sin_ok:
+        raise ErrorDeUso("Todavía no se puede aprobar: falta el OK de " + ", ".join(sin_ok) + ".")
+    motivos = impedimentos_depurado(resultado)
+    if motivos:
+        raise ErrorDeUso("Todavía no se puede aprobar: " + " ".join(motivos))
+    mayor.decidir(periodo_id, "aprobacion", {
+        "huella": huella_depurado(resultado), "fecha": datetime.now().isoformat(timespec="seconds"),
+        "usuario": usuario_actual(), "lineas": resultado["totales"]["lineas_rp"], "total": resultado["totales"]["final_a_pagar"],
+    })
+    return aprobacion(periodo_id, resultado)
+
+
+def retirar_aprobacion(periodo_id: str) -> None:
+    from . import mayor
+
+    mayor.decidir(periodo_id, "aprobacion", None)
+
+
+def mayor_original(s: Session, periodo_id: str) -> tuple[bytes, str]:
+    a = s.scalar(select(Archivo).where(Archivo.periodo_id == periodo_id, Archivo.tipo == MAYOR).order_by(Archivo.id.desc()))
+    if not a:
+        raise NoExiste("Todavía no se cargó el Libro Mayor de este período.")
+    ruta, nombre = original(s, periodo_id, a.id)
+    return ruta.read_bytes(), nombre
+
+
+def guardar_depurado(s: Session, periodo_id: str) -> dict:
+    """Escribe el TXT final y el Excel en una carpeta nueva de salidas (nunca pisa otra)."""
+    from .excel import armar_depuracion
+
+    resultado = depurar(s, periodo_id)
+    carpeta = carpeta_salidas(periodo_id) / f"depurado_{datetime.now():%Y-%m-%d_%H%M%S_%f}"
+    carpeta.mkdir(parents=True)
+    rp = carpeta / f"ARCIBA_RP_{periodo_id}_depurado.txt"
+    rp.write_bytes(arciba.armar_archivo([r for _, r in resultado["final_rp"]], "RP"))
+    nc = None
+    if resultado["final_nc"]:
+        nc = carpeta / f"ARCIBA_NC_{periodo_id}_depurado.txt"
+        nc.write_bytes(arciba.armar_archivo([r for _, r in resultado["final_nc"]], "NC"))
+    (carpeta / f"Depuracion_{periodo_id}.xlsx").write_bytes(armar_depuracion(periodo_id, resultado))
+    return {"carpeta": carpeta, "rp": rp, "nc": nc, "resultado": resultado}
+
+
+def carpeta_originales(periodo_id: str) -> Path:
+    return DATOS / "originales" / periodo_id
+
+
+def original(s: Session, periodo_id: str, archivo_id: int) -> tuple[Path, str]:
+    """El archivo tal como se cargó (ruta y nombre), si sigue en uso en el período."""
+    a = s.get(Archivo, archivo_id)
+    if not a or a.periodo_id != periodo_id or not a.guardado:
+        raise NoExiste("Ese archivo no existe.")
+    ruta = carpeta_originales(periodo_id) / a.guardado
+    if not ruta.is_file():
+        raise NoExiste("El original ya no está en la carpeta de datos.")
+    return ruta, a.nombre
 
 
 # --- Contribuyentes ------------------------------------------------------------------------
@@ -219,7 +541,23 @@ def contribuyentes_de(s: Session, documentos) -> dict[str, Contribuyente]:
     return encontrados
 
 
-def _registrar_contribuyentes(s: Session, registros: list[Registro]) -> None:
+def _anotar_cambios(s: Session, c: Contribuyente, nuevos: dict[str, str | None], motivo: str, fuente: str | None) -> bool:
+    """Guarda en el historial cada valor que cambia y lo aplica. True si cambió algo."""
+    ahora, usuario, cambio = datetime.now(), usuario_actual(), False
+    for campo, nuevo in nuevos.items():
+        anterior = getattr(c, campo)
+        if anterior == nuevo:
+            continue
+        s.add(CambioContribuyente(documento=c.documento, fecha=ahora, usuario=usuario, campo=campo,
+                                  anterior=anterior, nuevo=nuevo, motivo=motivo, fuente=fuente))
+        setattr(c, campo, nuevo)
+        cambio = True
+    if cambio:
+        c.modificado = ahora
+    return cambio
+
+
+def _registrar_contribuyentes(s: Session, registros: list[Registro], origen: str = "Archivo") -> None:
     """Toma del archivo lo que sirva. Nunca pisa lo que una persona ya verificó."""
     por_documento: dict[str, list[Registro]] = defaultdict(list)
     for r in registros:
@@ -229,12 +567,12 @@ def _registrar_contribuyentes(s: Session, registros: list[Registro]) -> None:
     for documento, suyos in por_documento.items():
         c = existentes.get(documento)
         if c is None:
-            c = Contribuyente(documento=documento)
+            c = Contribuyente(documento=documento, situacion=None, inscripcion=None)
             s.add(c)
         c.razon_social = suyos[-1]["razon_social"].strip() or c.razon_social or ""
         if c.verificado:
             continue
-        situaciones = {arciba.situacion_real(r["situacion_ib"], r["inscripcion_ib"]) for r in suyos}
+        situaciones = {arciba.situacion_real(r["situacion_ib"], r["inscripcion_ib"], documento) for r in suyos}
         situacion = situaciones.pop() if len(situaciones) == 1 else None
         if situacion not in (arciba.LOCAL, arciba.CONVENIO, arciba.NO_INSCRIPTO, arciba.REG_SIMPLIFICADO):
             situacion = None  # código raro o contradictorio: lo define una persona
@@ -245,25 +583,58 @@ def _registrar_contribuyentes(s: Session, registros: list[Registro]) -> None:
             inscripcion = c.inscripcion  # este archivo no lo trae, pero ya lo conocíamos
         else:
             inscripcion = None
-        c.situacion, c.inscripcion = situacion, inscripcion
+        if _anotar_cambios(s, c, {"situacion": situacion, "inscripcion": inscripcion},
+                           "Tomado del archivo (sin aprobar)", origen):
+            c.fuente = origen
 
 
-def verificar_contribuyente(s: Session, documento: str, situacion: str, inscripcion: str | None) -> Contribuyente:
+def verificar_contribuyente(
+    s: Session,
+    documento: str,
+    situacion: str,
+    inscripcion: str | None,
+    fuente: str | None = None,
+    motivo: str | None = None,
+    consultado: datetime | None = None,
+) -> Contribuyente:
+    """Una persona confirma el dato: queda aprobado y se usa en todos los períodos."""
     with candado:
         c = s.get(Contribuyente, documento)
         if not c:
             raise NoExiste("Ese contribuyente no existe.")
-        situacion = arciba.situacion_real(situacion, inscripcion)
+        if arciba.es_generica(inscripcion):
+            raise ErrorDeUso(f"«{inscripcion}» es un número genérico, no una inscripción. Cargá el número real de AGIP.")
+        pedida = situacion
+        situacion = arciba.situacion_real(situacion, inscripcion, documento)
         numero = arciba.inscripcion_para(situacion, documento, inscripcion)
         if numero is None:
             raise ErrorDeUso(
-                "El número de inscripción local lleva 10 dígitos (o el CUIT, si en AGIP figura como RS)."
+                "Falta el «Nro. inscrip. IB» que figura en AGIP (se completa con ceros hasta 11)."
                 if situacion == arciba.LOCAL
                 else "El CUIT no es válido, así que no se puede usar como inscripción."
             )
-        c.situacion, c.inscripcion, c.verificado = situacion, numero, datetime.now()
+        fuente = (fuente or "").strip() or "Carga manual"
+        motivo = (motivo or "").strip() or "Verificado por una persona"
+        if pedida != situacion:
+            motivo += " (cargado como Local con número 900 o con su CUIT: se informa como Convenio)"
+        _anotar_cambios(s, c, {"situacion": situacion, "inscripcion": numero}, motivo, fuente)
+        if not c.verificado:
+            s.add(CambioContribuyente(documento=documento, usuario=usuario_actual(), campo="estado",
+                                      anterior="sin aprobar", nuevo="aprobado", motivo=motivo, fuente=fuente))
+        ahora = datetime.now()
+        c.verificado, c.fuente, c.responsable = ahora, fuente[:120], usuario_actual()
+        c.consultado, c.modificado = consultado or ahora, ahora
         _guardar(s)
         return c
+
+
+def historial_contribuyente(s: Session, documento: str) -> list[dict]:
+    if not s.get(Contribuyente, documento):
+        raise NoExiste("Ese contribuyente no existe.")
+    consulta = (select(CambioContribuyente).where(CambioContribuyente.documento == documento)
+                .order_by(CambioContribuyente.fecha.desc(), CambioContribuyente.id.desc()))
+    campos = ("fecha", "usuario", "campo", "anterior", "nuevo", "motivo", "fuente")
+    return [{campo: getattr(x, campo) for campo in campos} for x in s.scalars(consulta)]
 
 
 # --- Evaluación ------------------------------------------------------------------------------
@@ -286,6 +657,31 @@ def evaluar(s: Session, periodo_id: str) -> Evaluacion:
         return _cache[periodo_id]
 
 
+def _comprobante(r: Registro) -> str:
+    return f"{r['letra']} {r['nro_comprobante'].lstrip('0') or '0'}".strip()
+
+
+def antiguedad(fecha: str, periodo_id: str) -> tuple[str | None, str | None]:
+    """(MISMO/ANTERIOR/ANTIGUA/POSTERIOR, «AAAA-MM») de una fecha dd/mm/aaaa contra el período."""
+    if not arciba.a_fecha(fecha):
+        return None, None
+    mes = f"{fecha[6:]}-{fecha[3:5]}"
+    if mes == periodo_id:
+        return MISMO, mes
+    if mes == periodo_anterior(periodo_id):
+        return ANTERIOR, mes
+    return (ANTIGUA if mes < periodo_id else POSTERIOR), mes
+
+
+def _motivo_cambio(c: Contribuyente, original: dict) -> str:
+    if c.verificado:
+        return f"Padrón aprobado el {c.verificado:%d/%m/%Y}" + (f" ({c.fuente})" if c.fuente else "")
+    if (original["situacion"] == arciba.LOCAL and c.situacion == arciba.CONVENIO
+            and arciba.es_numero_convenio(original["inscripcion"])):
+        return "Regla del 900: figura Local con número de Convenio (padrón sin aprobar)"
+    return f"Formato del diseño para {arciba.SITUACIONES.get(c.situacion or '', 'la situación')} (padrón sin aprobar)"
+
+
 def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
     ev = Evaluacion()
 
@@ -293,7 +689,7 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
         if archivo == "NC":
             comprobante, importe = r["nro_nc"].lstrip("0") or "0", r["a_deducir"]
         else:
-            comprobante, importe = f"{r['letra']} {r['nro_comprobante'].lstrip('0') or '0'}", r["total"]
+            comprobante, importe = _comprobante(r), r["total"]
         valor = arciba.a_importe(importe)
         for p in problemas:
             tipo = tipo_de_problema(p.campo)
@@ -309,15 +705,30 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
     ev.documentos = {r["documento"] for _, r in filas}
     contribuyentes = contribuyentes_de(s, ev.documentos)
     vistas: Counter[str] = Counter()
+    avisados: set[str] = set()
     for linea, r in filas:
         c = contribuyentes.get(r["documento"])
         original = {"situacion": r["situacion_ib"], "inscripcion": r["inscripcion_ib"], "razon_social": r["razon_social"].strip()}
+        archivo = "R" if r["tipo_operacion"] == planilla.RETENCION else "P"
         if c and c.situacion and c.inscripcion:
+            problemas = []
             if (r["situacion_ib"], r["inscripcion_ib"]) != (c.situacion, c.inscripcion):
                 ev.del_archivo.setdefault(r["documento"], original)
+                motivo = _motivo_cambio(c, original)
+                for campo, nuevo in (("situacion_ib", c.situacion), ("inscripcion_ib", c.inscripcion)):
+                    if r[campo] != nuevo:
+                        ev.cambios.append({"archivo": archivo, "linea": linea, "documento": r["documento"],
+                                           "comprobante": _comprobante(r), "campo": campo,
+                                           "original": r[campo], "corregido": nuevo, "motivo": motivo})
                 r["situacion_ib"], r["inscripcion_ib"] = c.situacion, c.inscripcion
                 ev.reemplazos += 1
-            problemas = arciba.validar_rp(r)
+                if motivo.startswith("Regla del 900") and r["documento"] not in avisados:
+                    avisados.add(r["documento"])
+                    problemas.append(Problema(
+                        "aviso", "situacion_ib",
+                        "Figura Local (1) con número de Convenio (900…): se informa como Convenio (2) por regla. "
+                        "Confirmalo en Contribuyentes."))
+            problemas = arciba.validar_rp(r) + problemas
         else:
             ev.del_archivo.setdefault(r["documento"], original)
             # Un solo mensaje claro en lugar de los errores de esos dos campos.
@@ -329,7 +740,7 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
         vistas[clave] += 1
         if vistas[clave] == 2:
             problemas.append(Problema("aviso", "nro_comprobante", "El comprobante está repetido en el archivo."))
-        anotar("R" if r["tipo_operacion"] == planilla.RETENCION else "P", linea, r, problemas)
+        anotar(archivo, linea, r, problemas)
         ev.operaciones.append((linea, r))
 
     # Notas de crédito: se buscan contra los comprobantes de todos los períodos cargados.
@@ -339,8 +750,17 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
     numeros: Counter[tuple[str, str]] = Counter()
     for f, r in notas:
         estado, detalle, sujeto = _cruzar(r, originales.get(arciba.clave_comprobante(r), []))
-        nota = NotaCredito(f.id, f.linea, r, estado, detalle, f.decision, f.nota)
+        cuando, mes = antiguedad(r["fecha"], periodo_id)
+        if cuando == ANTIGUA:
+            detalle = " ".join(filter(None, [
+                detalle, f"Anula una operación de {mes}, anterior al período inmediato anterior: "
+                         "e-ARCIBA puede no admitirla."]))
+        nota = NotaCredito(f.id, f.linea, r, estado, detalle, f.decision, f.nota, cuando, mes)
         ev.notas.append(nota)
+        if nota.detalle or nota.decision:
+            anotar("NC", f.linea, r, [Problema("aviso", "nota_credito", _situacion_nota(nota))])
+            if nota.incluida is not None:
+                ev.problemas[-1]["recomendacion"] = "Ya está decidida. Si hay que cambiarla, se hace en Conciliación."
         if nota.incluida is False:
             continue
         problemas = arciba.validar_nc(r)
@@ -360,7 +780,20 @@ def _evaluar(s: Session, periodo_id: str) -> Evaluacion:
     return ev
 
 
+def _situacion_nota(n: NotaCredito) -> str:
+    """El texto del hallazgo: qué tiene, de qué período es la factura y cómo quedó resuelta."""
+    r = n.registro
+    partes = [n.detalle or "Nota de crédito decidida a mano."]
+    partes.append(f"Factura {_comprobante(r)} del {r['fecha']} ({ANTIGUEDADES.get(n.antiguedad or '', 'sin fecha')}).")
+    if n.incluida is None:
+        partes.append("Pendiente: falta decidir si se incluye.")
+    else:
+        partes.append(f"Resuelta: {'incluida' if n.incluida else 'excluida'}" + (f" ({n.nota})." if n.nota else "."))
+    return " ".join(partes)
+
+
 TIPOS_DE_PROBLEMA = {
+    "nota": "Nota de crédito",
     "contribuyente": "Contribuyente",
     "importe": "Importe",
     "fecha": "Fecha",
@@ -372,6 +805,8 @@ TIPOS_DE_PROBLEMA = {
 
 def tipo_de_problema(campo: str) -> str:
     """En qué grupo cae un problema, según el campo del diseño de registro."""
+    if campo == "nota_credito":
+        return "nota"
     if campo in ("situacion_ib", "inscripcion_ib", "situacion_iva", "razon_social"):
         return "contribuyente"
     if campo in ("documento", "tipo_documento"):
@@ -388,6 +823,10 @@ def tipo_de_problema(campo: str) -> str:
 
 def recomendacion(tipo: str, nivel: str, campo: str) -> str:
     """Qué hacer con un problema. Solo dice dónde se resuelve: no decide criterios contables."""
+    if campo == "nota_credito":
+        return "Decidí en Conciliación si la nota de crédito se incluye."
+    if campo == "situacion_ib" and nivel == "aviso":
+        return "Confirmá la situación del CUIT en Contribuyentes."
     if campo == "inscripcion_ib" and tipo == "contribuyente":
         return "Completá la situación y la inscripción del CUIT en Contribuyentes."
     if tipo == "contribuyente":
@@ -467,7 +906,8 @@ def periodo_anterior(periodo_id: str) -> str:
 
 def _archivos(archivos) -> dict:
     """Por cuadro: «P», «R» y «NC». Un TXT con las dos cosas («RP») ocupa los dos primeros."""
-    vistos = {a.tipo: {"nombre": a.nombre, "cargado": a.cargado} for a in archivos}
+    vistos = {a.tipo: {"id": a.id, "nombre": a.nombre, "cargado": a.cargado, "sha256": a.sha256,
+                       "tamanio": a.tamanio, "usuario": a.usuario} for a in archivos}
     if "RP" in vistos:
         junto = vistos.pop("RP")
         vistos.setdefault("P", junto)
@@ -493,6 +933,7 @@ def resumen(s: Session, periodo_id: str) -> dict:
         "notas": len(ev.notas),
         "notas_por_estado": Counter(n.estado for n in ev.notas),
         "notas_pendientes": ev.pendientes,
+        "notas_por_antiguedad": Counter(n.antiguedad for n in ev.notas if n.antiguedad),
         "errores": ev.errores,
         "avisos": len(ev.problemas) - ev.errores,
         "reemplazos": ev.reemplazos,
@@ -539,14 +980,62 @@ def generar(s: Session, periodo_id: str) -> str:
         incluidas = [n.registro for n in ev.notas if n.incluida]
         if incluidas:
             archivos[f"ARCIBA_NC_{periodo_id}.txt"] = arciba.armar_archivo(incluidas, "NC")
-        archivos[f"Revision_{periodo_id}.xlsx"] = armar_excel(periodo_id, ev, contribuyentes_de(s, ev.documentos))
+        archivos[f"Revision_{periodo_id}.xlsx"] = armar_excel(periodo_id, ev, contribuyentes_de(s, ev.documentos),
+                                                              analizar_mayor(s, periodo_id))
 
-        nombre = f"{datetime.now():%Y-%m-%d_%H%M%S}"
+        previas = listar_salidas(periodo_id)
+        base = nombre = f"{datetime.now():%Y-%m-%d_%H%M%S}"
+        numero = 1
+        while (carpeta_salidas(periodo_id) / nombre).exists():  # dos en el mismo segundo
+            numero += 1
+            nombre = f"{base}_{numero}"
         carpeta = carpeta_salidas(periodo_id) / nombre
-        carpeta.mkdir(parents=True, exist_ok=True)
+        carpeta.mkdir(parents=True)
         for archivo, contenido in archivos.items():
             (carpeta / archivo).write_bytes(contenido)
+        # Cada generación es una versión nueva: nunca se pisa una carpeta anterior.
+        fallas = controlar_salida(periodo_id, nombre, ev)
+        anterior = previas[0]["carpeta"] if previas else None
+        cargados = s.scalars(select(Archivo).where(Archivo.periodo_id == periodo_id).order_by(Archivo.id)).all()
+        manifiesto = {
+            "periodo": periodo_id,
+            "generado": datetime.now().isoformat(timespec="seconds"),
+            "usuario": usuario_actual(),
+            "originales": [{"tipo": a.tipo, "nombre": a.nombre, "sha256": a.sha256} for a in cargados],
+            "archivos": {
+                archivo: {"sha256": hashlib.sha256(contenido).hexdigest(), "bytes": len(contenido),
+                          "registros": contenido.count(b"\n") if archivo.endswith(".txt") else None}
+                for archivo, contenido in archivos.items()
+            },
+            "cambios": len(ev.cambios),
+            "control": fallas,
+            "bloqueado": bool(fallas),
+            "anterior": anterior,
+            "diferencias": _diferencias(periodo_id, anterior, archivos) if anterior else {},
+        }
+        (carpeta / MANIFIESTO).write_text(json.dumps(manifiesto, ensure_ascii=False, indent=2), encoding="utf-8")
     return nombre
+
+
+def _diferencias(periodo_id: str, anterior: str, archivos: dict[str, bytes]) -> dict[str, dict]:
+    """Por TXT: cuántas líneas se agregaron y cuántas se quitaron respecto de la versión anterior."""
+    resultado = {}
+    for archivo, contenido in archivos.items():
+        previo = carpeta_salidas(periodo_id) / anterior / archivo
+        if not archivo.endswith(".txt"):
+            continue
+        antes = Counter(previo.read_bytes().splitlines()) if previo.is_file() else Counter()
+        ahora = Counter(contenido.splitlines())
+        resultado[archivo] = {"agregadas": sum((ahora - antes).values()), "quitadas": sum((antes - ahora).values())}
+    return resultado
+
+
+def leer_manifiesto(periodo_id: str, carpeta: str) -> dict | None:
+    ruta = carpeta_salidas(periodo_id) / carpeta / MANIFIESTO
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def controlar_salida(periodo_id: str, carpeta: str, ev: Evaluacion) -> list[str]:
@@ -619,10 +1108,15 @@ def ultima_generacion(periodo_id: str) -> str | None:
     """Cuándo se generaron por última vez los TXT del período (ISO), o None."""
     for salida in listar_salidas(periodo_id):
         try:
-            return datetime.strptime(salida["carpeta"], "%Y-%m-%d_%H%M%S").isoformat()
+            return datetime.strptime(salida["carpeta"][:17], "%Y-%m-%d_%H%M%S").isoformat()
         except ValueError:
             continue
     return None
+
+
+def _orden_version(carpeta: Path) -> tuple[str, int]:
+    numero = carpeta.name[18:]
+    return carpeta.name[:17], int(numero) if numero.isdigit() else 1
 
 
 def listar_salidas(periodo_id: str) -> list[dict]:
@@ -630,7 +1124,8 @@ def listar_salidas(periodo_id: str) -> list[dict]:
     if not carpeta.is_dir():
         return []
     return [
-        {"carpeta": c.name, "archivos": sorted(a.name for a in c.iterdir())}
-        for c in sorted(carpeta.iterdir(), reverse=True)
-        if c.is_dir()
+        {"carpeta": c.name, "archivos": sorted(a.name for a in c.iterdir() if a.name != MANIFIESTO),
+         "manifiesto": leer_manifiesto(periodo_id, c.name)}
+        for c in sorted((c for c in carpeta.iterdir() if c.is_dir() and not c.name.startswith("depurado_")),
+                        key=_orden_version, reverse=True)
     ]

@@ -10,7 +10,7 @@ import { Topbar } from './layout/topbar';
 import { Recorrido } from './shared/components/recorrido';
 import { Toasts } from './shared/components/toasts';
 
-/** El armazón: barra lateral, barra superior y la pantalla de la sección elegida. */
+/** El armazón: el encabezado (nombre y pestañas) y la pantalla de la sección elegida. */
 @Component({
   selector: 'app-root',
   imports: [Recorrido, RouterOutlet, Sidebar, Toasts, Topbar],
@@ -21,8 +21,10 @@ import { Toasts } from './shared/components/toasts';
     '(drop)': 'evitar($event)',
   },
   template: `
-    <app-sidebar />
-    <app-topbar (ayuda)="verRecorrido()" />
+    <header class="ly-header">
+      <app-topbar (ayuda)="verRecorrido()" />
+      <app-sidebar />
+    </header>
     <div #principal class="ly-contenido" (scroll)="medirScroll()">
       <main class="mf-main">
         <router-outlet />

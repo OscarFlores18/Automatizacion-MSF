@@ -103,8 +103,8 @@ def subir(api, url, tipo, contenido, nombre):
 
 def test_percepciones_y_retenciones_en_dos_excel(api):
     url = f"/api/periodos/{api.post('/api/periodos', json={'anio': 2026, 'mes': 10}).json()['id']}"
-    assert subir(api, url, "P", excel(TITULOS, fila(), fila(**{"Nro comprobante": 9})), "perc.xlsx").json() == \
-        {"lineas": 2, "ignoradas": 0}
+    assert subir(api, url, "P", excel(TITULOS, fila(), fila(**{"Nro comprobante": 9})), "perc.xlsx").json().items() >= \
+        {"lineas": 2, "ignoradas": 0}.items()
     ret = fila(Practicada=30, Total=30, Alicuota=3, **{"Nro comprobante": 7})
     assert subir(api, url, "R", excel(["Certificado", *TITULOS], ret | {"Certificado": 55}), "ret.xlsx").status_code == 200
 
@@ -139,7 +139,7 @@ def test_un_txt_con_las_dos_cosas_en_cada_cuadro(api):
     assert r["archivos"]["P"]["nombre"] == "p.xlsx" and r["archivos"]["R"]["nombre"] == "viejo.txt"
 
     # Un TXT en el cuadro de retenciones: se toman solo las retenciones y se avisa el resto.
-    assert subir(api, url, "R", ambos, "ambos.txt").json() == {"lineas": 1, "ignoradas": 1}
+    assert subir(api, url, "R", ambos, "ambos.txt").json().items() >= {"lineas": 1, "ignoradas": 1}.items()
     r = api.get(url).json()
     assert (r["percepciones"], r["retenciones"]) == (2, 1)
     assert set(r["archivos"]) == {"P", "R"} and r["archivos"]["R"]["nombre"] == "ambos.txt"

@@ -1603,32 +1603,27 @@ body {
   animation: none;
 }
 
-/* Estructura: barra lateral fija, barra superior y el contenido con su propio scroll. */
+/* Estructura: el encabezado (nombre y pestañas, en el azul marino de siempre) y el contenido con su propio scroll. */
 .ly-shell {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
-}
-.ly-shell {
   overflow: hidden;
   align-items: stretch;
 }
 .ly-contenido > .mf-main {
   justify-content: flex-start;
 }
-.ly-shell > app-sidebar {
-  grid-column: 1;
-  grid-row: 1 / 3;
-  min-height: 0;
-}
-.ly-shell > app-topbar {
-  grid-column: 2;
+.ly-header {
   grid-row: 1;
+  position: relative;
+  z-index: 40;
+  background: var(--color-marino);
+  box-shadow: 0 2px 10px rgba(10, 20, 40, 0.35);
 }
 .ly-contenido {
-  grid-column: 2;
   grid-row: 2;
   min-height: 0;
   overflow-y: auto;
@@ -1644,25 +1639,6 @@ body {
   background: transparent;
   padding: 22px clamp(16px, 3vw, 36px) 36px;
 }
-@media (max-width: 860px) {
-  .ly-shell {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
-  }
-  .ly-shell > app-sidebar {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .ly-shell > app-topbar {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .ly-contenido {
-    grid-column: 1;
-    grid-row: 3;
-  }
-}
-
 /* Pantallas: título y acciones arriba. */
 .pg-cabecera { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .pg-cabecera h1 { margin: 0; color: var(--color-texto); font-size: 1.45rem; font-weight: 800; letter-spacing: -0.01em; }
@@ -1687,3 +1663,8 @@ body {
 .sk { display: block; border-radius: 6px; background: var(--color-panel-alt); animation: sk-pulso 1.4s ease-in-out infinite; }
 @keyframes sk-pulso { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+
+/* × para quitar un archivo cargado */
+.mf-x { display: grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--color-borde); border-radius: 50%; background: #fff; color: var(--color-tenue); font-size: 1.15rem; line-height: 1; cursor: pointer; }
+.mf-x:hover { border-color: var(--color-error); color: var(--color-error); }
+.mf-x:focus-visible { outline: 2px solid var(--color-acento); outline-offset: 2px; }

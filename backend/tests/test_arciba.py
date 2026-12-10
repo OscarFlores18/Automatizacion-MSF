@@ -56,8 +56,8 @@ def test_ordena_por_fecha_y_no_por_texto():
         ("1", "01234567890", "01234567890"),
         ("1", "", None),
         ("1", "0" * 11, None),
-        ("1", CUIT_CM, CUIT_CM),  # local que en AGIP figura como RS: su CUIT
-        ("1", CUIT_LOCAL, None),  # el CUIT de otro, no
+        ("1", "101567004", "00101567004"),  # Nro. inscrip. IB de AGIP: ceros hasta 11
+        ("1", CUIT_CM, None),  # con su CUIT no es local: es Convenio (situacion_real)
         (None, "1234567890", None),
     ],
 )
@@ -74,10 +74,12 @@ def test_inscripcion_segun_situacion(situacion, dato, esperado):
         ("1", "1234567890", "1"),
         ("1", "0" * 11, "1"),
         ("4", "9001234567", "4"),
+        ("1", CUIT_CM, "2"),  # local con su propio CUIT en lugar del código: es 2
+        ("2", CUIT_CM, "2"),
     ],
 )
 def test_numero_que_empieza_con_900_es_convenio(situacion, dato, esperada):
-    assert arciba.situacion_real(situacion, dato) == esperada
+    assert arciba.situacion_real(situacion, dato, CUIT_CM) == esperada
 
 
 @pytest.mark.parametrize(

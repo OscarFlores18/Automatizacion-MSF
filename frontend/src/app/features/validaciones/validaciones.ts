@@ -8,8 +8,9 @@ import { Encabezado } from '../../shared/components/encabezado';
 import { Esqueleto } from '../../shared/components/esqueleto';
 import { Icono } from '../../shared/components/icono';
 import { Vacio } from '../../shared/components/vacio';
-import { PaginaHallazgos, Proceso, Problema } from '../../shared/models/modelos';
+import { PaginaHallazgos, Proceso, Problema, Salida } from '../../shared/models/modelos';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
+import { Trazabilidad } from './trazabilidad';
 
 type Resultado = 'ok' | 'aviso' | 'error' | 'sin_datos';
 
@@ -32,7 +33,7 @@ const CLASES: Record<Resultado, string> = { ok: 'mf-badge-ok', aviso: 'mf-badge-
  * Todo sale del backend (el resumen del período, los hallazgos y la última ejecución).
  */
 @Component({
-  imports: [Alerta, CuitPipe, Encabezado, Esqueleto, Icono, RouterLink, Vacio],
+  imports: [Alerta, CuitPipe, Encabezado, Esqueleto, Icono, RouterLink, Trazabilidad, Vacio],
   styles: `
     .vl-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; }
     .vl-control { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--color-borde); border-left-width: 4px; border-radius: 10px; background: #fff; }
@@ -106,6 +107,7 @@ const CLASES: Record<Resultado, string> = { ok: 'mf-badge-ok', aviso: 'mf-badge-
           </section>
         }
       </div>
+      @if (periodo.id(); as id) { <app-trazabilidad [periodo]="id" /> }
     }
   `,
 })
@@ -118,6 +120,8 @@ export class Validaciones {
   protected readonly error = signal<string[]>([]);
   protected readonly hallazgos = signal<PaginaHallazgos | null>(null);
   private readonly ultima = signal<Proceso | null>(null);
+  /** El control que quedó guardado con la última versión generada (manifiesto). */
+  private readonly ultimaSalida = signal<Salida | null>(null);
   protected readonly abierto = signal<string | null>(null);
   protected readonly detalle = signal<Problema[] | null>(null);
 
@@ -136,6 +140,15 @@ export class Validaciones {
     };
     
     const generacion = this.ultima()?.etapas?.[3];
+    const m = this.ultimaSalida()?.manifiesto;
+    const control: Pick<Control, 'resultado' | 'resumen'> =
+      generacion && !['pendiente', 'omitida'].includes(generacion.estado)
+        ? { resultado: generacion.estado === 'ok' ? 'ok' : generacion.estado === 'aviso' ? 'aviso' : 'error', resumen: generacion.detalle || '' }
+        : m
+          ? m.bloqueado
+            ? { resultado: 'error', resumen: `La versión ${this.ultimaSalida()!.carpeta} quedó bloqueada: ${m.control.join(' ')}` }
+            : { resultado: 'ok', resumen: `La versión ${this.ultimaSalida()!.carpeta} se releyó y coincide con lo revisado (${m.cambios} ${m.cambios === 1 ? 'cambio' : 'cambios'} registrados).` }
+          : { resultado: 'sin_datos', resumen: r.generado ? 'Se generó antes de que se guardara el control.' : 'Todavía no se generó el TXT de este período.' };
     const nc = r.notas_por_estado;
     const lista: Control[] = [
       {
@@ -164,7 +177,7 @@ export class Validaciones {
         resultado: !r.contribuyentes ? 'sin_datos' : r.contribuyentes_incompletos ? 'error' : r.contribuyentes_sin_verificar ? 'aviso' : 'ok',
         resumen: !r.contribuyentes
           ? 'Todavía no hay contribuyentes en el período.'
-          : `${r.contribuyentes} contribuyentes: ${r.contribuyentes_incompletos} sin situación y ${r.contribuyentes_sin_verificar} sin verificar en el padrón.`,
+          : `${r.contribuyentes} contribuyentes: ${r.contribuyentes_incompletos} sin situación y ${r.contribuyentes_sin_verificar} sin aprobar en el padrón.`,
         enlace: { ruta: '/contribuyentes', params: r.contribuyentes_incompletos ? { filtro: 'incompletos' } : {}, texto: 'Ir a Contribuyentes' },
       },
       {
@@ -201,8 +214,7 @@ export class Validaciones {
         id: 'control',
         titulo: 'Control del TXT generado',
         que: 'Después de generarlo, el sistema lo vuelve a leer y compara línea por línea y los totales.',
-        resultado: !generacion || generacion.estado === 'pendiente' || generacion.estado === 'omitida' ? 'sin_datos' : generacion.estado === 'ok' ? 'ok' : generacion.estado === 'aviso' ? 'aviso' : 'error',
-        resumen: generacion?.detalle || (r.generado ? 'Se generó, pero sin una ejecución completa registrada.' : 'Todavía no se generó el TXT de este período.'),
+        ...control,
         enlace: this.ultima() ? { ruta: '/historial/' + this.ultima()!.id, texto: 'Ver la ejecución' } : undefined,
       },
     ];
@@ -236,8 +248,13 @@ export class Validaciones {
     this.hallazgos.set(null);
     this.abierto.set(null);
     try {
-      const [h, procesos] = await Promise.all([this.hallazgosServicio.lista(id, {}), this.ejecuciones.delPeriodo(id)]);
+      const [h, procesos, salidas] = await Promise.all([
+        this.hallazgosServicio.lista(id, {}),
+        this.ejecuciones.delPeriodo(id),
+        this.ejecuciones.salidas(id),
+      ]);
       this.hallazgos.set(h);
+      this.ultimaSalida.set(salidas[0] ?? null);
       this.ultima.set(procesos.find((p) => p.etapas?.length) ?? null);
       this.error.set([]);
     } catch (e) {

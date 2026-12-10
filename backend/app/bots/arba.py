@@ -13,6 +13,15 @@ Recorrido (como lo describió San Fernando; la portada se vio con el bot en dici
 5. Agente: Materiales San Fernando. Actividad: «6 - Régimen general de retenciones -
    quincenal - retención». Año, mes y quincena.
 6. Freno. En cada paso guarda una captura; si algo no está, frena diciendo cuál.
+
+Percepciones (actividad 7), como lo describió San Fernando:
+1. Ingreso con CUIT y CIT.
+2. «DDJJ Agentes» → «Agentes de Recaudación» → «Presentación de DDJJ» → «Presentación web»
+   → «Presentación» → «Obligación principal» → «Declaración DDJJ» → «Inicio».
+3. CUIT. 4. «Ver» → «Actividades en las que estás inscripto».
+5. Impuesto: Ingresos Brutos. Actividad: «7 - Régimen general de percepciones mensual - percibido».
+6. Año y mes (las percepciones son mensuales; si el formulario igual pide quincena, va la 1).
+   Espera 5 segundos y frena: lo que sigue ya genera la percepción en ARBA.
 """
 
 from __future__ import annotations
@@ -72,6 +81,127 @@ class _Capturas:
 
 def titulo(periodo: str) -> str:
     return f"Recorrido en ARBA · retenciones {periodo}"
+
+
+def titulo_percepciones(periodo: str) -> str:
+    return f"Recorrido en ARBA · percepciones {periodo}"
+
+
+MENUS_PERCEPCIONES = [
+    (r"ddjj\s*agentes", "DDJJ Agentes", False),
+    (r"agentes\s+de\s+recaudaci[oó]n", "Agentes de Recaudación", False),
+    (r"presentaci[oó]n\s+de\s+(dd)?jj", "Presentación de DDJJ", True),
+    (r"presentaci[oó]n\s+web", "Presentación web", True),
+    (r"^\s*presentaci[oó]n\s*$", "Presentación", True),
+    (r"obligaci[oó]n\s+principal", "Obligación principal", False),
+    (r"declaraci[oó]n\s+(de\s+)?(dd)?jj", "Declaración DDJJ", False),
+    (r"^\s*inicio\s*$", "Inicio", False),
+]
+# Cuánto queda quieto en el formulario de percepciones antes de frenar.
+ESPERA_PERCEPCIONES = 5
+
+
+def recorrer_percepciones(p: Proceso, periodo: str) -> dict:
+    """Llega al formulario de la actividad 7 con año y mes, espera 5 segundos y frena.
+    Nunca toca lo que sigue: eso ya genera la percepción en ARBA."""
+    from .. import percepciones
+
+    percepciones.validar_periodo(periodo)
+    anio, mes = int(periodo[:4]), int(periodo[4:6])  # mensual: AAAAMM0
+    datos = cuenta.leer("arba")
+    if not datos:
+        raise ErrorDeUso("Falta la credencial de ARBA: cargala en Configuración.")
+    cuit_agente = ajustes.leer()["cuit_agente_arba"]
+    capturar = _Capturas()
+    total = len(MENUS_PERCEPCIONES) + 6
+
+    p.avance("Abrir Chrome", 1, total)
+    with navegador.abrir() as pagina:
+        p.anotar("Abriendo ARBA.")
+        pagina.goto(INICIO, wait_until="domcontentloaded")
+        capturar(pagina, "inicio")
+
+        p.seguir()
+        p.avance("Iniciar sesión", 2, total)
+        pagina = ir(pagina, r"^\s*ingres[aá]\s*$", "Ingresá", False)
+        pagina = ingresar(pagina, p, *datos)
+        capturar(pagina, "sesion-iniciada")
+
+        for i, (patron, nombre, menu) in enumerate(MENUS_PERCEPCIONES, start=3):
+            p.seguir()
+            p.avance(nombre, i, total)
+            pagina = ir(pagina, patron, nombre, menu)
+            capturar(pagina, re.sub(r"\W+", "-", nombre.lower()).strip("-"))
+
+        p.seguir()
+        p.avance("CUIT del agente", len(MENUS_PERCEPCIONES) + 3, total)
+        pagina = poner_cuit(pagina, p, cuit_agente, datos)
+        capturar(pagina, "cuit")
+
+        p.seguir()
+        p.avance("Ver → Actividades en las que estás inscripto", len(MENUS_PERCEPCIONES) + 4, total)
+        pagina = ir(pagina, r"^\s*ver\s*$", "Ver", False)
+        pagina = ir(pagina, r"actividades\s+en\s+las\s+que", "Actividades en las que estás inscripto", False)
+        capturar(pagina, "actividades")
+
+        p.seguir()
+        p.avance("Impuesto y actividad", len(MENUS_PERCEPCIONES) + 5, total)
+        impuesto = elegir(pagina, r"ingresos\s+brutos", "el impuesto Ingresos Brutos")
+        p.anotar(f"Impuesto: {impuesto}.", "ok")
+        actividad = elegir(pagina, r"^\s*7\s*-.*percepci.*mensual.*percibido", "la actividad 7 - Régimen general de percepciones - Mensual - Percibido")
+        p.anotar(f"Actividad: {actividad}.", "ok")
+
+        p.seguir()
+        p.avance("Año y mes", total, total)
+        completar(pagina, r"a[ñn]o", str(anio), [str(anio)], "Año")
+        completar(pagina, r"^\s*mes", str(mes), [str(mes), f"{mes:02d}", MESES[mes - 1]], "Mes")
+        if _hay_campo(pagina, r"quincena", "Quincena"):
+            # La percepción es mensual; si el formulario igual pide quincena, da lo mismo cuál.
+            completar(pagina, r"quincena", "1", ["1", "1°", "1ª", "primera"], "Quincena")
+            p.anotar("El formulario pide quincena: se eligió la 1 (la percepción es mensual).", "aviso")
+        p.anotar(f"Período: {MESES[mes - 1]} de {anio} (mensual).", "ok")
+        capturar(pagina, "formulario-completo")
+
+        p.anotar(f"Queda quieto {ESPERA_PERCEPCIONES} segundos en el formulario y frena.")
+        p.esperar(ESPERA_PERCEPCIONES)
+        capturar(pagina, "freno")
+        p.anotar(f"{LLEGO}. No se tocó nada más: lo que sigue genera la percepción en ARBA y lo hace una persona.", "aviso")
+    return {"periodo": periodo, "capturas": str(capturar.carpeta)}
+
+
+def poner_cuit(pagina, p: Proceso, cuit: str, datos):
+    """El paso «CUIT»: si ARBA vuelve a pedir CUIT y CIT, ingresa; si hay una lista con el
+    agente, lo elige; si hay un campo de CUIT, lo completa."""
+    pagina = _ultima(pagina)
+    if _hay_clave(pagina):
+        return ingresar(pagina, p, *datos)
+    regex = re.compile(rf"{cuit}|san\s+fernando", re.I) if cuit else re.compile(r"san\s+fernando", re.I)
+    for marco in pagina.frames:
+        for lista in marco.locator("select").all():
+            for opcion in lista.locator("option").all():
+                texto = " ".join(opcion.inner_text().split())
+                if regex.search(arciba_digitos(texto)) or regex.search(texto):
+                    lista.select_option(value=opcion.get_attribute("value") or texto)
+                    p.anotar(f"CUIT: {texto}.", "ok")
+                    pagina.wait_for_timeout(800)
+                    return pagina
+        campo = marco.locator("input[name*='cuit' i]:visible, input[id*='cuit' i]:visible")
+        if campo.count() and cuit:
+            campo.first.fill(cuit)
+            p.anotar("CUIT del agente completado.", "ok")
+            return pagina
+    p.anotar("ARBA no pidió el CUIT en este paso: se sigue.", "aviso")
+    return pagina
+
+
+def _hay_campo(pagina, etiqueta: str, nombre: str) -> bool:
+    """Si el campo está a la vista y habilitado (con la actividad mensual ARBA puede apagarlo)."""
+    campo = _campo(pagina, re.compile(etiqueta, re.IGNORECASE), nombre)
+    return campo is not None and campo.is_enabled()
+
+
+def arciba_digitos(texto: str) -> str:
+    return re.sub(r"\D", "", texto)
 
 
 def recorrer(p: Proceso, periodo: str) -> dict:
@@ -276,27 +406,49 @@ def elegir(pagina, patron: str, que: str) -> str:
     raise ErrorDeUso(f"No se encontró {que} en el formulario de ARBA. Mirá la captura en Evidencias.")
 
 
+# En ARBA los campos del período no tienen <label>: se buscan por id o name.
+CAMPOS = {"Año": "#anio, [name='anio']", "Mes": "#mes, [name='mes']", "Quincena": "#quincena, [name='quincena']"}
+
+
+def _campo(pagina, regex: re.Pattern, nombre: str):
+    """El campo visible: por id/name (como está en ARBA) o por su etiqueta."""
+    for marco in pagina.frames:
+        if nombre in CAMPOS:
+            campo = marco.locator(CAMPOS[nombre])
+            for i in range(campo.count()):
+                if campo.nth(i).is_visible():
+                    return campo.nth(i)
+        campo = marco.get_by_label(regex)
+        if campo.count() and campo.first.is_visible():
+            return campo.first
+    return None
+
+
 def completar(pagina, etiqueta: str, valor: str, opciones: list[str], nombre: str) -> None:
-    """Año, mes o quincena: un desplegable o un campo con esa etiqueta."""
+    """Año, mes o quincena: un desplegable o un campo. Espera a que aparezca (la página de
+    ARBA lo arma después de elegir la actividad) y a que el desplegable tenga sus opciones."""
     regex = re.compile(etiqueta, re.IGNORECASE)
     buscados = [o.lower() for o in opciones]
-    for marco in pagina.frames:
-        campo = marco.get_by_label(regex)
-        if not campo.count():
-            continue
-        campo = campo.first
-        if campo.evaluate("e => e.tagName") == "SELECT":
-            for opcion in campo.locator("option").all():
-                texto = " ".join(opcion.inner_text().split()).lower()
-                valor_op = (opcion.get_attribute("value") or "").lower()
-                if texto in buscados or valor_op in buscados or any(texto.startswith(b) for b in buscados if not b.isdigit()):
-                    campo.select_option(value=opcion.get_attribute("value") or opcion.inner_text())
-                    pagina.wait_for_timeout(500)
-                    return
-            raise ErrorDeUso(f"En «{nombre}» de ARBA no está la opción {valor}. Mirá la captura en Evidencias.")
-        campo.fill(valor)
-        return
-    raise ErrorDeUso(f"No se encontró el campo «{nombre}» en el formulario de ARBA. Mirá la captura en Evidencias.")
+    limite = time.monotonic() + ESPERA_ELEMENTO
+    while True:
+        campo = _campo(pagina, regex, nombre)
+        if campo is not None and campo.is_enabled():
+            if campo.evaluate("e => e.tagName") != "SELECT" or campo.locator("option").count() > 1:
+                break
+        if time.monotonic() > limite:
+            raise ErrorDeUso(f"No apareció el campo «{nombre}» en el formulario de ARBA. Mirá la captura en Evidencias.")
+        pagina.wait_for_timeout(500)
+    if campo.evaluate("e => e.tagName") == "SELECT":
+        for opcion in campo.locator("option").all():
+            texto = " ".join(opcion.inner_text().split()).lower()
+            valor_op = (opcion.get_attribute("value") or "").lower()
+            if texto in buscados or valor_op in buscados or any(texto.startswith(b) for b in buscados if not b.isdigit()):
+                campo.select_option(value=opcion.get_attribute("value") or opcion.inner_text())
+                pagina.wait_for_timeout(500)
+                return
+        raise ErrorDeUso(f"En «{nombre}» de ARBA no está la opción {valor}. Mirá la captura en Evidencias.")
+    campo.fill(valor)
+    pagina.wait_for_timeout(300)
 
 
 def esperar_a_la_persona(pagina, p: Proceso) -> None:

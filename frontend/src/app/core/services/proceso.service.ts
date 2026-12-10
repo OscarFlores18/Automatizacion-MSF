@@ -45,11 +45,22 @@ export class ProcesoService {
     this.programar();
   }
 
+  /** Percepciones (actividad 7): llega a año, mes y quincena, espera 5 segundos y frena. */
+  async recorrerArbaPercepciones(periodo: string): Promise<void> {
+    this.actual.set(await this.api.post<Proceso>(`bots/arba/percepciones?periodo=${periodo}`));
+    this.programar();
+  }
+
   async cancelar(): Promise<void> {
     this.actual.set(await this.api.post<Proceso | null>('proceso/cancelar'));
   }
 
   /** Devuelve cómo dejar de escuchar. */
+  /** Empieza a seguir el proceso que se acaba de lanzar desde otra parte (por ejemplo, el bot de e-ARCIBA). */
+  seguir(): void {
+    void this.consultar();
+  }
+
   escuchar(fn: (p: Proceso) => void): () => void {
     this.alTerminar.add(fn);
     return () => this.alTerminar.delete(fn);

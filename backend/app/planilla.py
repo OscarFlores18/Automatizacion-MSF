@@ -143,6 +143,8 @@ def _celda(campo: str, valor) -> str:
         digitos = arciba.solo_digitos(texto)
         if not digitos.isdigit():
             raise _FilaMala(f"«{texto}» tiene que ser un número")
+        if campo == "inscripcion_ib" and arciba.es_generica(digitos):
+            raise _FilaMala(f"«{texto}» es un número genérico, no una inscripción: verificá el CUIT y cargalo en Contribuyentes")
         texto = digitos.zfill(largo)
     elif campo in CODIGOS:
         texto = texto[:1] if re.fullmatch(r"\d(\s*[-–].*)?", texto) else texto  # «1 - Local» -> 1

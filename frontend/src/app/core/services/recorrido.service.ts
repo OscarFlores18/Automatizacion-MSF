@@ -31,8 +31,8 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
       puntos: ['Ves el nombre, el tamaño y cuántas líneas tiene cada uno.', 'Podés reemplazarlo o quitarlo antes de iniciar.'],
     },
     { objetivo: 'periodo', titulo: 'El período', texto: 'Se completa solo con las fechas del archivo. Si no coincide o trae varios meses, te avisa: no decide sola.' },
-    { objetivo: 'resumen', titulo: 'Resumen e inicio', texto: 'Revisá qué se va a cargar y tocá «Iniciar ejecución». Después vas a Automatización a seguir cada etapa.' },
-    { objetivo: 'periodo-activo', titulo: 'El período en uso', texto: 'Conciliación, Validaciones y Hallazgos muestran el período elegido acá arriba.' },
+    { objetivo: 'resumen', titulo: 'Resumen e inicio', texto: 'Revisá qué se va a cargar y tocá «Procesar archivos». Después seguís los pasos: Conciliación, Cálculo, Clasificación, Archivos finales y Aprobación.' },
+    { objetivo: '', titulo: 'Después', texto: 'Notas de crédito, Contribuyentes, Validaciones y Hallazgos (debajo de ARCIBA en el menú) muestran el último período procesado.' },
   ],
   conciliacion: [
     { objetivo: '', titulo: 'Conciliación', texto: 'Cada nota de crédito contra su comprobante original. Nunca se cruza por importe.' },
@@ -66,15 +66,13 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
   ],
   historial: [{ objetivo: '', titulo: 'Historial', texto: 'Cada ejecución completa que se hizo. Abrí una para ver sus archivos, hallazgos, evidencias y el registro.' }],
   configuracion: [
-    { objetivo: '', titulo: 'Configuración', texto: 'Las cuentas con las que entran los bots, cómo se comportan y lo que tienen permitido.' },
-    { objetivo: 'secciones-config', titulo: 'Secciones', texto: 'Credenciales, preferencias de automatización, navegador y permisos.' },
+    { objetivo: '', titulo: 'Credenciales', texto: 'Las cuentas con las que entran los bots.' },
     {
       objetivo: 'credenciales',
       titulo: 'Credenciales',
       texto: 'Cargá la cuenta de cada sitio con «Cargar». AGIP usa la cuenta miBA: CUIL o correo y contraseña.',
       puntos: ['La clave queda en el Administrador de credenciales de Windows, no en la base.', 'La página no la vuelve a mostrar: para cambiarla, tocá «Cambiar».'],
     },
-    { objetivo: 'ajustes', titulo: 'Preferencias', texto: 'La empresa por la que operan los bots, la pausa entre consultas y si se compara con e-ARCIBA por defecto.' },
   ],
   contribuyentes: [
     { objetivo: '', titulo: 'Contribuyentes', texto: 'Los CUIT que aparecieron en los TXT, con su situación en Ingresos Brutos.' },

@@ -3,7 +3,8 @@ import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import localeEsAr from '@angular/common/locales/es-AR';
 import { LOCALE_ID } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
-import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouteReuseStrategy, provideRouter, withComponentInputBinding } from '@angular/router';
+import { ConservarPantallas } from './app/core/conservar-pantallas';
 import { App } from './app/app';
 import { conexionInterceptor } from './app/core/interceptors/conexion.interceptor';
 
@@ -14,6 +15,7 @@ const titulo = (t: string) => `${t} · Control Tributario`;
 bootstrapApplication(App, {
   providers: [
     provideHttpClient(withInterceptors([conexionInterceptor])),
+    { provide: RouteReuseStrategy, useClass: ConservarPantallas },
     provideRouter(
       [
         { path: '', pathMatch: 'full', redirectTo: 'nueva-ejecucion' },
@@ -63,6 +65,47 @@ bootstrapApplication(App, {
           title: titulo('Ejecución'),
         },
         {
+          path: 'libro-mayor',
+          loadComponent: () => import('./app/features/libro-mayor/libro-mayor').then((m) => m.LibroMayor),
+          title: titulo('Libro Mayor'),
+        },
+        { path: 'depuracion', redirectTo: 'arciba/conciliacion' },
+        {
+          path: 'arciba/conciliacion',
+          loadComponent: () => import('./app/features/arciba/conciliacion').then((m) => m.ConciliacionArciba),
+          title: titulo('Conciliación'),
+        },
+        {
+          path: 'arciba/calculo',
+          loadComponent: () => import('./app/features/arciba/calculo').then((m) => m.CalculoArciba),
+          title: titulo('Cálculo del período'),
+        },
+        {
+          path: 'arciba/clasificacion',
+          loadComponent: () => import('./app/features/arciba/clasificacion').then((m) => m.ClasificacionArciba),
+          title: titulo('Clasificación de contribuyentes'),
+        },
+        {
+          path: 'arciba/archivos',
+          loadComponent: () => import('./app/features/arciba/archivos').then((m) => m.ArchivosArciba),
+          title: titulo('Archivos finales'),
+        },
+        {
+          path: 'arciba/aprobacion',
+          loadComponent: () => import('./app/features/arciba/aprobacion').then((m) => m.AprobacionArciba),
+          title: titulo('Aprobación'),
+        },
+        {
+          path: 'arciba/bot',
+          loadComponent: () => import('./app/features/arciba/bot').then((m) => m.BotArciba),
+          title: titulo('Bot AGIP'),
+        },
+        {
+          path: 'txt',
+          loadComponent: () => import('./app/features/txt/txt').then((m) => m.Txt),
+          title: titulo('TXT en columnas'),
+        },
+        {
           path: 'contribuyentes',
           loadComponent: () => import('./app/features/contribuyentes/contribuyentes').then((m) => m.Contribuyentes),
           title: titulo('Contribuyentes'),
@@ -77,22 +120,8 @@ bootstrapApplication(App, {
               loadComponent: () => import('./app/features/configuracion/credenciales').then((m) => m.ConfigCredenciales),
               title: titulo('Credenciales'),
             },
-            {
-              path: 'automatizacion',
-              loadComponent: () => import('./app/features/configuracion/config-automatizacion').then((m) => m.ConfigAutomatizacion),
-              title: titulo('Preferencias de automatización'),
-            },
-            {
-              path: 'navegador',
-              loadComponent: () => import('./app/features/configuracion/config-navegador').then((m) => m.ConfigNavegador),
-              title: titulo('Navegador'),
-            },
-            {
-              path: 'seguridad',
-              loadComponent: () => import('./app/features/configuracion/config-seguridad').then((m) => m.ConfigSeguridad),
-              title: titulo('Permisos y seguridad'),
-            },
-            { path: 'agip', redirectTo: 'automatizacion' },
+            // Lo demás de Configuración se sacó: solo quedan las credenciales.
+            { path: '**', redirectTo: 'credenciales' },
           ],
         },
         // Direcciones de la versión anterior (con el Panel).

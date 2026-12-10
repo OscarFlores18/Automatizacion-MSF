@@ -16,7 +16,15 @@ import { Vacio } from '../../shared/components/vacio';
 import { Nota, Pagina, paginaVacia } from '../../shared/models/modelos';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 
-type Filtro = 'todas' | 'conciliadas' | 'parciales' | 'sin_conciliar' | 'pendientes';
+type Filtro = 'todas' | 'conciliadas' | 'parciales' | 'sin_conciliar' | 'pendientes' | 'antiguas';
+
+/** De qué período es la operación que anula la NC, contra el que se presenta. */
+const ANTIGUEDADES: Record<string, { texto: string; clase: string; ayuda: string }> = {
+  mismo: { texto: 'Mismo período', clase: 'mf-badge-tenue', ayuda: 'La factura es del mismo mes que se presenta.' },
+  anterior: { texto: 'Mes anterior', clase: 'mf-badge-tenue', ayuda: 'La factura es del período inmediato anterior.' },
+  antigua: { texto: 'Período anterior', clase: 'mf-badge-error', ayuda: 'La factura es anterior al período inmediato anterior: e-ARCIBA puede no admitirla. La decide una persona.' },
+  posterior: { texto: 'Mes posterior', clase: 'mf-badge-aviso', ayuda: 'La fecha de la factura es posterior al período.' },
+};
 
 /** Cómo se ve el resultado del cruce de cada NC con su comprobante original. */
 const ESTADOS: Record<Nota['estado'], { texto: string; clase: string; ayuda: string }> = {
@@ -112,7 +120,7 @@ const ESTADOS: Record<Nota['estado'], { texto: string; clase: string; ayuda: str
                     <td class="whitespace-nowrap">
                       <span class="mono">{{ n.letra }} {{ corto(n.nro_comprobante) }}</span>
                       <span class="mf-tenue block text-xs">del {{ n.fecha }}
-                        @if (deOtroMes(n)) { <span class="mf-badge mf-badge-aviso ml-1" title="El comprobante original es de otro mes. Cómo tratarlas está por definirse.">Otro mes</span> }
+                        @if (n.antiguedad && antiguedades[n.antiguedad]; as a) { <span [class]="'mf-badge ml-1 ' + a.clase" [title]="a.ayuda">{{ a.texto }}{{ n.antiguedad === 'antigua' ? ' (' + n.periodo_factura + ')' : '' }}</span> }
                       </span>
                     </td>
                     <td class="mono whitespace-nowrap">{{ n.documento | cuit }}</td>
@@ -141,6 +149,7 @@ export class Conciliacion {
   private readonly toast = inject(ToastService);
   protected readonly periodo = inject(PeriodoActivoService);
   protected readonly estados = ESTADOS;
+  protected readonly antiguedades = ANTIGUEDADES;
   protected readonly resumen = this.periodo.resumen;
   protected readonly error = signal<string[]>([]);
   protected readonly notas = signal<Pagina<Nota>>(paginaVacia);
@@ -162,13 +171,14 @@ export class Conciliacion {
       { id: 'parciales' as Filtro, texto: 'Coincidencia parcial', cantidad: e['con_diferencias'] ?? 0, alerta: false },
       { id: 'sin_conciliar' as Filtro, texto: 'No conciliado', cantidad: e['no_encontrada'] ?? 0, alerta: false },
       { id: 'pendientes' as Filtro, texto: 'Requiere revisión', cantidad: r?.notas_pendientes ?? 0, alerta: true },
+      { id: 'antiguas' as Filtro, texto: 'De períodos anteriores', cantidad: r?.notas_por_antiguedad?.['antigua'] ?? 0, alerta: true },
     ];
   });
   protected readonly todasElegidas = computed(() => this.notas().filas.length > 0 && this.notas().filas.every((n) => this.elegidas().has(n.id)));
 
   constructor() {
     const pedido = inject(ActivatedRoute).snapshot.queryParamMap.get('filtro');
-    if (pedido && ['todas', 'conciliadas', 'parciales', 'sin_conciliar', 'pendientes'].includes(pedido)) this.filtro.set(pedido as Filtro);
+    if (pedido && ['todas', 'conciliadas', 'parciales', 'sin_conciliar', 'pendientes', 'antiguas'].includes(pedido)) this.filtro.set(pedido as Filtro);
     effect(() => {
       const id = this.periodo.id();
       const filtro = this.filtro();
@@ -207,11 +217,6 @@ export class Conciliacion {
 
   protected corto(numero: string) {
     return numero.replace(/^0+(?=\d)/, '');
-  }
-
-  /** El comprobante original es de un mes distinto al período (dd/mm/aaaa). */
-  protected deOtroMes(n: Nota) {
-    return /^\d{2}\/\d{2}\/\d{4}$/.test(n.fecha) && `${n.fecha.slice(6)}-${n.fecha.slice(3, 5)}` !== this.periodo.id();
   }
 
   protected async decidir(decision: 'incluir' | 'excluir' | null) {

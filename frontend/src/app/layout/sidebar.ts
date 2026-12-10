@@ -1,7 +1,10 @@
-import { Component, computed, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive } from '@angular/router';
-import { PeriodoActivoService } from '../core/services/periodo-activo.service';
+import { Component, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { ProcesoService } from '../core/services/proceso.service';
+import { ArcibaService } from '../features/arciba/arciba.service';
+import { PASOS_ARCIBA } from '../features/arciba/pasos';
 import { Icono } from '../shared/components/icono';
 
 interface Seccion {
@@ -9,136 +12,121 @@ interface Seccion {
   nombre: string;
   icono: string;
   ayuda: string;
+  /** Pantallas que se abren desde esta sección: se ven debajo mientras se está en ella. */
+  partes?: readonly { ruta: string; nombre: string; icono: string }[];
+  /** Otras pantallas a las que lleva el proceso (sin entrada propia en el menú). */
+  tambien?: string[];
   /** Todavía no está hecho: se ve en el menú pero no se puede abrir. */
   proximamente?: boolean;
 }
 
-interface Grupo {
-  /** Sin nombre: las secciones van sueltas, sin título arriba. */
-  nombre?: string;
-  secciones: Seccion[];
-}
-
-/** Control Tributario: una plataforma con un proceso por impuesto y las secciones que comparten. */
-const GRUPOS: Grupo[] = [
+const SECCIONES: Seccion[] = [
   {
-    nombre: 'Procesos impositivos',
-    secciones: [
-      { ruta: '/nueva-ejecucion', nombre: 'ARCIBA', icono: 'subir', ayuda: 'AGIP · percepciones, retenciones y notas de crédito del mes' },
-      { ruta: '/retenciones', nombre: 'ARBA Retenciones', icono: 'planilla', ayuda: 'ARBA · retenciones quincenales: Excel, TXT y ZIP' },
-      { ruta: '/percepciones', nombre: 'ARBA Percepciones', icono: 'planilla', ayuda: 'ARBA · percepciones (actividad 7): alícuotas, TXT y ZIP con hash' },
-      { ruta: '/debito-credito', nombre: 'Débito y Crédito', icono: 'conciliacion', ayuda: 'Próximamente · ARCA, ESBA Florida', proximamente: true },
-    ],
+    ruta: '/nueva-ejecucion',
+    nombre: 'ARCIBA',
+    icono: 'subir',
+    ayuda: 'AGIP · percepciones, retenciones y notas de crédito del mes',
+    // Los 8 pasos, numerados: de la carga de archivos al bot de AGIP.
+    partes: PASOS_ARCIBA.map((p, i) => ({ ruta: p.ruta, nombre: `${i + 1}. ${p.nombre}`, icono: p.icono })),
+    // Pantallas a las que también lleva ARCIBA (sin entrada propia en el menú).
+    tambien: ['/automatizacion', '/arciba', '/contribuyentes', '/validaciones', '/hallazgos', '/depuracion'],
   },
-  {
-    secciones: [
-      { ruta: '/conciliacion', nombre: 'Archivos y conciliaciones', icono: 'conciliacion', ayuda: 'Notas de crédito contra sus comprobantes' },
-      { ruta: '/validaciones', nombre: 'Validaciones', icono: 'validaciones', ayuda: 'Los controles que hizo el sistema' },
-      { ruta: '/automatizacion', nombre: 'Automatizaciones', icono: 'automatizacion', ayuda: 'Lo que hacen los bots en AGIP y ARBA' },
-      { ruta: '/hallazgos', nombre: 'Hallazgos', icono: 'hallazgos', ayuda: 'Errores y avisos para resolver' },
-      { ruta: '/historial', nombre: 'Historial', icono: 'historial', ayuda: 'Todas las ejecuciones anteriores' },
-      { ruta: '/configuracion', nombre: 'Configuración', icono: 'configuracion', ayuda: 'Credenciales, navegador y seguridad' },
-    ],
-  },
+  { ruta: '/retenciones', nombre: 'ARBA Retenciones', icono: 'planilla', ayuda: 'ARBA · retenciones quincenales: Excel, TXT y ZIP' },
+  { ruta: '/percepciones', nombre: 'ARBA Percepciones', icono: 'planilla', ayuda: 'ARBA · percepciones (actividad 7): alícuotas, TXT y ZIP con hash' },
+  { ruta: '/debito-credito', nombre: 'Débito y Crédito', icono: 'conciliacion', ayuda: 'Próximamente · ARCA, ESBA Florida', proximamente: true },
+  { ruta: '/configuracion/credenciales', nombre: 'Credenciales', icono: 'llave', ayuda: 'Las cuentas con las que entran los bots' },
 ];
 
-const CLAVE = 'arciba-menu-colapsado';
-
-/** Navegación lateral: siempre visible, con la sección activa marcada. Se puede achicar a íconos. */
+/** Menú de arriba: un proceso por impuesto y las credenciales; las pantallas de la sección abierta van en un segundo renglón. */
 @Component({
   selector: 'app-sidebar',
   imports: [Icono, RouterLink, RouterLinkActive],
-  host: { '[class.colapsado]': 'colapsado()' },
   styles: `
-    :host { display: flex; flex-direction: column; width: 264px; background: var(--color-marino); color: #c9d4e3; transition: width 0.15s ease; }
-    :host(.colapsado) { width: 64px; }
-    .sb-marca { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); color: #fff; text-decoration: none; }
-    .sb-logo { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--color-acento); font-size: 0.8rem; font-weight: 800; letter-spacing: 0.5px; }
-    .sb-marca strong { font-size: 1rem; font-weight: 800; letter-spacing: 0.01em; white-space: nowrap; }
-    .sb-marca span { color: #8fa3bd; font-weight: 600; }
-    nav { display: flex; flex: 1; flex-direction: column; gap: 2px; padding: 12px 10px; overflow-y: auto; }
-    .sb-item { position: relative; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border-radius: 8px; color: #c9d4e3; font-size: 0.92rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
-    .sb-item:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
-    .sb-item.activo { background: rgba(36, 121, 197, 0.22); color: #fff; }
-    .sb-item.activo::before { content: ''; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--color-acento); }
-    .sb-item:focus-visible { outline: 2px solid var(--color-vivo); outline-offset: -2px; }
-    .sb-texto { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-    .sb-num { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: #c53030; color: #fff; font-size: 0.72rem; font-weight: 800; text-align: center; }
+    :host { display: block; color: #fff; }
+    nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px clamp(12px, 2.4vw, 28px) 10px; }
+    .sb-item { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; min-width: 130px; height: 34px; padding: 0 14px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 0.93rem; font-weight: 700; text-decoration: none; white-space: nowrap; transition: background 0.15s ease, transform 0.15s ease; }
+    .sb-item:hover { background: rgba(255, 255, 255, 0.26); transform: translateY(-1px); }
+    .sb-item.activo { background: var(--color-panel); border-color: #fff; color: #14264a; box-shadow: inset 0 -3px 0 #06b6d4, 0 6px 16px rgba(6, 20, 50, 0.3); }
+    .sb-item.activo:hover { transform: none; }
+    .sb-item:focus-visible { outline: 2px solid #8fb3ff; outline-offset: 2px; }
+    .sb-num { min-width: 20px; padding: 1px 7px; border-radius: 999px; background: #c53030; color: #fff; font-size: 0.75rem; font-weight: 800; text-align: center; }
     .sb-num.aviso { background: var(--color-aviso); }
-    .sb-grupo { margin: 10px 12px 4px; color: #7f93ad; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
-    .sb-grupo:first-child { margin-top: 2px; }
-    .sb-corte { height: 1px; margin: 10px 6px; background: rgba(255, 255, 255, 0.08); }
     .sb-item.proximo { cursor: default; opacity: 0.55; }
-    .sb-item.proximo:hover { background: transparent; color: #c9d4e3; }
-    .sb-pronto { display: inline-flex; color: #8fa3bd; }
-    .sb-giro { width: 12px; height: 12px; border: 2px solid rgba(255, 255, 255, 0.3); border-top-color: #fff; border-radius: 50%; animation: sb-giro 0.9s linear infinite; }
-    :host(.colapsado) .sb-texto, :host(.colapsado) .sb-num, :host(.colapsado) .sb-marca strong, :host(.colapsado) .sb-pronto, :host(.colapsado) .sb-grupo { display: none; }
-    :host(.colapsado) .sb-item { justify-content: center; padding: 0; }
-    :host(.colapsado) .sb-marca { justify-content: center; padding: 0; }
-    :host(.colapsado) .sb-giro { position: absolute; top: 4px; right: 6px; width: 9px; height: 9px; }
-    .sb-pie { padding: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-    .sb-colapsar { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: #8fa3bd; font: inherit; font-size: 0.85rem; cursor: pointer; }
-    .sb-colapsar:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
-    :host(.colapsado) .sb-colapsar { justify-content: center; padding: 0; }
+    .sb-item.proximo:hover { background: rgba(255, 255, 255, 0.14); transform: none; }
+    .sb-pronto { display: inline-flex; }
+    /* Las funciones de la sección abierta aparecen abajo, en un segundo renglón. */
+    .sb-sub { order: 1; display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.18); }
+    .sb-sub a { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; color: #dbe7fb; font-size: 0.85rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
+    .sb-sub a:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+    .sb-sub a.activo { background: rgba(255, 255, 255, 0.22); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45); }
+    .sb-sub .sb-bloq { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; color: rgba(219, 231, 251, 0.5); font-size: 0.85rem; font-weight: 600; white-space: nowrap; cursor: not-allowed; }
+    .sb-hecho { color: #7ee2a8; }
+    .sb-sub a:focus-visible { outline: 2px solid #8fb3ff; outline-offset: 2px; }
+    .sb-giro { width: 12px; height: 12px; border: 2px solid rgba(20, 38, 74, 0.25); border-top-color: currentColor; border-radius: 50%; animation: sb-giro 0.9s linear infinite; }
     @keyframes sb-giro { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) { :host { transition: none; } .sb-giro { animation-duration: 3s; } }
-    @media (max-width: 860px) {
-      :host, :host(.colapsado) { width: auto; flex-direction: row; }
-      .sb-marca, .sb-pie { display: none; }
-      nav { flex-direction: row; padding: 6px; overflow-x: auto; }
-      .sb-item { flex: none; }
-      .sb-item.activo::before { display: none; }
-      .sb-num { display: none; }
-      .sb-grupo, .sb-corte, .sb-item.proximo { display: none; }
+    @media (prefers-reduced-motion: reduce) { .sb-item { transition: none; } .sb-item:hover { transform: none; } .sb-giro { animation-duration: 3s; } }
+    @media (max-width: 640px) {
+      .sb-item { min-width: 0; }
     }
   `,
   template: `
-    <a class="sb-marca" routerLink="/nueva-ejecucion" title="Control Tributario">
-      <span class="sb-logo" aria-hidden="true">CT</span>
-      <strong>Control <span>Tributario</span></strong>
-    </a>
     <nav aria-label="Secciones">
-      @for (g of grupos; track $index) {
-        @if (g.nombre) { <div class="sb-grupo" role="presentation">{{ g.nombre }}</div> } @else if (!$first) { <div class="sb-corte" role="presentation"></div> }
-        @for (s of g.secciones; track s.ruta) {
-          @if (s.proximamente) {
-            <span class="sb-item proximo" aria-disabled="true" [title]="s.nombre + ' · próximamente'">
-              <app-icono [nombre]="s.icono" [tamano]="19" />
-              <span class="sb-texto">{{ s.nombre }}</span>
-              <span class="sb-pronto" aria-label="Próximamente"><app-icono nombre="reloj" [tamano]="14" /></span>
-            </span>
-          } @else {
-            <a class="sb-item" [routerLink]="s.ruta" routerLinkActive="activo" ariaCurrentWhenActive="page" [title]="colapsado() ? s.nombre : s.ayuda">
-              <app-icono [nombre]="s.icono" [tamano]="19" />
-              <span class="sb-texto">{{ s.nombre }}</span>
-              @switch (s.ruta) {
-                @case ('/conciliacion') { @if (pendientes()) { <span class="sb-num aviso" [title]="pendientes() + ' por decidir'">{{ pendientes() }}</span> } }
-                @case ('/hallazgos') { @if (errores()) { <span class="sb-num" [title]="errores() + ' errores'">{{ errores() }}</span> } }
-                @case ('/automatizacion') { @if (proceso.corriendo()) { <span class="sb-giro" aria-label="Hay un proceso en curso"></span> } }
+      @for (s of secciones; track s.ruta) {
+        @if (s.proximamente) {
+          <span class="sb-item proximo" aria-disabled="true" [title]="s.nombre + ' · próximamente'">
+            <span class="sb-texto">{{ s.nombre }}</span>
+            <span class="sb-pronto" aria-label="Próximamente"><app-icono nombre="reloj" [tamano]="14" /></span>
+          </span>
+        } @else {
+        <a class="sb-item" [routerLink]="s.ruta" [class.activo]="dentroDe(s)" [attr.aria-current]="url() === s.ruta ? 'page' : null" [title]="s.ayuda">
+          <span class="sb-texto">{{ s.nombre }}</span>
+          @if (s.ruta === '/percepciones' && proceso.corriendo()) { <span class="sb-giro" aria-label="Hay un proceso en curso"></span> }
+        </a>
+        @if (s.partes && dentroDe(s)) {
+          <div class="sb-sub">
+            @for (p of s.partes; track p.ruta) {
+              @if (arciba.bloqueo(p.ruta); as motivo) {
+                <span class="sb-bloq" aria-disabled="true" [title]="p.nombre + ' · ' + motivo" [attr.aria-label]="p.nombre + ' (bloqueado: ' + motivo + ')'">
+                  <app-icono nombre="candado" [tamano]="14" />
+                  <span class="sb-nombre">{{ p.nombre }}</span>
+                </span>
+              } @else {
+                <a [routerLink]="p.ruta" routerLinkActive="activo" ariaCurrentWhenActive="page" [title]="p.nombre" [attr.aria-label]="p.nombre">
+                  <app-icono [nombre]="revisado(p.ruta) ? 'ok' : p.icono" [tamano]="15" [class.sb-hecho]="revisado(p.ruta)" />
+                  <span class="sb-nombre">{{ p.nombre }}</span>
+                </a>
               }
-            </a>
-          }
+            }
+          </div>
+        }
         }
       }
     </nav>
-    <div class="sb-pie">
-      <button type="button" class="sb-colapsar" (click)="alternar()" [attr.aria-expanded]="!colapsado()" [title]="colapsado() ? 'Mostrar los nombres' : 'Achicar el menú'">
-        <app-icono [nombre]="colapsado() ? 'expandir' : 'colapsar'" />
-        <span class="sb-texto">Achicar el menú</span>
-      </button>
-    </div>
   `,
 })
 export class Sidebar {
   protected readonly proceso = inject(ProcesoService);
-  private readonly periodo = inject(PeriodoActivoService);
-  protected readonly grupos = GRUPOS;
-  protected readonly colapsado = signal(localStorage.getItem(CLAVE) === '1');
-  protected readonly pendientes = computed(() => this.periodo.resumen()?.notas_pendientes ?? 0);
-  protected readonly errores = computed(() => this.periodo.resumen()?.errores ?? 0);
+  protected readonly arciba = inject(ArcibaService);
+  private readonly router = inject(Router);
+  protected readonly secciones = SECCIONES;
+  protected readonly url = toSignal(
+    this.router.events.pipe(
+      filter((e) => e instanceof NavigationEnd),
+      map(() => this.router.url.split(/[?#]/)[0]),
+    ),
+    { initialValue: this.router.url.split(/[?#]/)[0] },
+  );
 
-  protected alternar(): void {
-    this.colapsado.update((c) => !c);
-    localStorage.setItem(CLAVE, this.colapsado() ? '1' : '0');
+  /** El paso tiene el OK de una persona y sigue valiendo. */
+  protected revisado(ruta: string): boolean {
+    const r = PASOS_ARCIBA.find((p) => p.ruta === ruta)?.revision;
+    return !!r && !!this.arciba.datos()?.revision[r].vigente;
+  }
+
+  /** La sección o alguna de sus pantallas está abierta. */
+  protected dentroDe(s: Seccion): boolean {
+    const url = this.url();
+    const raiz = '/' + s.ruta.split('/')[1];
+    return url.startsWith(raiz) || !!s.partes?.some((p) => url.startsWith(p.ruta)) || !!s.tambien?.some((r) => url.startsWith(r));
   }
 }
