@@ -40,7 +40,7 @@ SISTEMAS: dict[str, Sistema] = {
     # AGIP entra con la cuenta miBA (login.buenosaires.gob.ar): CUIL o correo y contraseña.
     "agip": Sistema("AGIP / e-ARCIBA", CUIL_O_CORREO,
                     "Cuenta miBA. Para consultar la situación de los CUIT y subir el TXT a e-ARCIBA."),
-    "arba": Sistema("ARBA", "CUIT", "Todavía no la usa ningún proceso."),
+    "arba": Sistema("ARBA", "CUIT", "CUIT y CIT. Para dejar lista la DDJJ quincenal de retenciones (actividad 6)."),
     "arca": Sistema("ARCA", "CUIT", "Todavía no la usa ningún proceso."),
 }
 

@@ -32,7 +32,7 @@ const ESTADOS: Record<Nota['estado'], { texto: string; clase: string; ayuda: str
 @Component({
   imports: [Alerta, Ayuda, CuitPipe, CurrencyPipe, Encabezado, Esqueleto, FormsModule, Icono, Paginador, Vacio],
   template: `
-    <app-encabezado titulo="Conciliación" bajada="Las notas de crédito del período contra sus comprobantes originales. Nunca se cruza por importe: tiene que ser el mismo comprobante." />
+    <app-encabezado titulo="Archivos y conciliaciones" bajada="Las notas de crédito del período contra sus comprobantes originales. Nunca se cruza por importe: tiene que ser el mismo comprobante." />
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 

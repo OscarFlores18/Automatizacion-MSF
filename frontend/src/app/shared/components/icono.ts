@@ -24,6 +24,8 @@ const TRAZOS: Record<string, string[]> = {
   planilla: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M8 13h8', 'M8 17h8', 'M12 11v8'],
   calendario: ['M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M16 2v4', 'M8 2v4', 'M3 10h18'],
   iniciar: ['M6 4l14 8-14 8V4z'],
+  editar: ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'],
+  mas: ['M12 5v14', 'M5 12h14'],
   refrescar: ['M21 12a9 9 0 1 1-2.6-6.4L21 8', 'M21 3v5h-5'],
   ok: ['M20 6L9 17l-5-5'],
   cerrar: ['M18 6L6 18', 'M6 6l12 12'],

@@ -78,7 +78,7 @@ const ETAPAS = [
     .ne-sep { height: 1px; margin: 0; border: 0; background: var(--color-borde); }
   `,
   template: `
-    <app-encabezado titulo="Nueva ejecución" bajada="Cargá los archivos del mes. El período sale de las fechas del archivo y el proceso corre solo hasta donde falte una decisión." />
+    <app-encabezado titulo="ARCIBA · Nueva ejecución" bajada="AGIP: cargá los archivos del mes. El período sale de las fechas del archivo y el proceso corre solo hasta donde falte una decisión." />
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 

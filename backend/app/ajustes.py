@@ -16,6 +16,8 @@ POR_DEFECTO = {
     "navegador_oculto": False,
     # Al iniciar una ejecución, viene marcado «comparar con e-ARCIBA».
     "comparar_earciba": True,
+    # CUIT de Materiales San Fernando como agente de ARBA: va en el nombre del lote de retenciones.
+    "cuit_agente_arba": "30709250538",
 }
 _candado = threading.Lock()
 
@@ -28,6 +30,8 @@ def leer() -> dict:
     datos = {k: guardados.get(k, v) for k, v in POR_DEFECTO.items()}
     if not str(datos["representado"]).strip():
         datos["representado"] = POR_DEFECTO["representado"]  # vacío = el predeterminado
+    if not str(datos["cuit_agente_arba"]).strip():
+        datos["cuit_agente_arba"] = POR_DEFECTO["cuit_agente_arba"]
     return datos
 
 

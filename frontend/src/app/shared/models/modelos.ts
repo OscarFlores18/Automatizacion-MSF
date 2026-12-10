@@ -81,6 +81,24 @@ export interface Ajustes {
   representado: string;
   navegador_oculto: boolean;
   comparar_earciba: boolean;
+  /** CUIT de Materiales San Fernando como agente de ARBA (va en el nombre del lote). */
+  cuit_agente_arba: string;
+}
+
+export interface RevisionRetenciones {
+  periodo: string | null;
+  periodo_nombre: string | null;
+  lineas: number;
+  total_importe: string;
+  total_retencion: string;
+  avisos: string[];
+  filas: { linea: number; comprobante: string; codigo: string; fecha: string; alicuota: string; importe: string; retencion: string }[];
+}
+
+export interface GeneradoRetenciones extends RevisionRetenciones {
+  carpeta: string;
+  txt: string;
+  zip: string;
 }
 
 export interface Representado {

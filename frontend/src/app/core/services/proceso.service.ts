@@ -39,6 +39,12 @@ export class ProcesoService {
     this.programar();
   }
 
+  /** Muestra en ARBA el recorrido hasta el formulario de la quincena. No crea ni sube nada. */
+  async recorrerArba(periodo: string): Promise<void> {
+    this.actual.set(await this.api.post<Proceso>(`bots/arba/recorrer?periodo=${periodo}`));
+    this.programar();
+  }
+
   async cancelar(): Promise<void> {
     this.actual.set(await this.api.post<Proceso | null>('proceso/cancelar'));
   }

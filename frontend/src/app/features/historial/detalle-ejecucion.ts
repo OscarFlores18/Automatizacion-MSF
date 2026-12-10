@@ -148,7 +148,7 @@ export class DetalleEjecucion {
     try {
       const p = await this.servicio.detalle(id);
       this.ejecucion.set(p);
-      this.titulo.setTitle(`${p.titulo} · ${nombrePeriodo(p.periodo)} · ARCIBA Control`);
+      this.titulo.setTitle(`${p.titulo} · ${nombrePeriodo(p.periodo)} · Control Tributario`);
       const hasta = p.fin ?? undefined;
       const [s, ev] = await Promise.all([
         p.resultado.carpeta && p.periodo !== 'general' ? this.servicio.salidas(p.periodo) : Promise.resolve([] as Salida[]),

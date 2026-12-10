@@ -9,7 +9,7 @@ import { conexionInterceptor } from './app/core/interceptors/conexion.intercepto
 
 registerLocaleData(localeEsAr);
 
-const titulo = (t: string) => `${t} · ARCIBA Control`;
+const titulo = (t: string) => `${t} · Control Tributario`;
 
 bootstrapApplication(App, {
   providers: [
@@ -20,12 +20,12 @@ bootstrapApplication(App, {
         {
           path: 'nueva-ejecucion',
           loadComponent: () => import('./app/features/nueva-ejecucion/nueva-ejecucion').then((m) => m.NuevaEjecucion),
-          title: titulo('Nueva ejecución'),
+          title: titulo('ARCIBA'),
         },
         {
           path: 'conciliacion',
           loadComponent: () => import('./app/features/conciliacion/conciliacion').then((m) => m.Conciliacion),
-          title: titulo('Conciliación'),
+          title: titulo('Archivos y conciliaciones'),
         },
         {
           path: 'validaciones',
@@ -33,9 +33,14 @@ bootstrapApplication(App, {
           title: titulo('Validaciones'),
         },
         {
+          path: 'retenciones',
+          loadComponent: () => import('./app/features/retenciones/retenciones').then((m) => m.Retenciones),
+          title: titulo('ARBA Retenciones'),
+        },
+        {
           path: 'automatizacion',
           loadComponent: () => import('./app/features/automatizacion/automatizacion').then((m) => m.Automatizacion),
-          title: titulo('Automatización'),
+          title: titulo('Automatizaciones'),
         },
         {
           path: 'hallazgos',

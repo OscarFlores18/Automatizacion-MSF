@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Sistema de diseño de ARCIBA Control (basado en el de ModuloNuevo): variables, piezas `mf-*`,
+/* Sistema de diseño de Control Tributario (basado en el de ModuloNuevo): variables, piezas `mf-*`,
    encabezado `cf-*`, filtros `cl-*` y cuadros de carga `fx-*`. Si se cambia allá, conviene
    traer el cambio acá para que las dos páginas se sigan viendo iguales. */
 
@@ -1551,7 +1551,7 @@ h2.mf-titulo-pantalla {
 @media (prefers-reduced-motion: reduce) { .pr-barra > span { transition: none; } }
 
 
-/* --- ARCIBA Control: identidad sobria, sin degradés -------------------------------------
+/* --- Control Tributario: identidad sobria, sin degradés -------------------------------------
    Azul oscuro #17243A para la identidad, azul #2479C5 para las acciones, fondo #F5F7FA.
    Esto va al final a propósito: pisa los degradés del sistema heredado. */
 

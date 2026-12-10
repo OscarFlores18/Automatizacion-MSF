@@ -50,6 +50,11 @@ def api():
     Base.metadata.drop_all(engine)
     ajustes.ARCHIVO.unlink(missing_ok=True)  # los ajustes de otra prueba no cuentan
     (ajustes.DATOS / "representados.json").unlink(missing_ok=True)
+    import shutil
+
+    from app import retenciones
+
+    shutil.rmtree(retenciones.CARPETA, ignore_errors=True)
     servicio._cache.clear()
     with TestClient(app, base_url="http://localhost") as cliente:
         yield cliente

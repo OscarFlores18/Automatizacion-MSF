@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -17,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import ajustes, arciba, cuenta, ejecucion, planilla, procesos, servicio
+from . import ajustes, arciba, cuenta, ejecucion, planilla, procesos, retenciones, servicio
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
 from .excel import armar_a_corregir, armar_excel
 
@@ -88,6 +89,7 @@ class Ajustes(BaseModel):
     representado: str | None = Field(None, max_length=120)
     navegador_oculto: bool | None = None
     comparar_earciba: bool | None = None
+    cuit_agente_arba: str | None = Field(None, max_length=20)
 
 
 @app.exception_handler(cuenta.CuentaInvalida)
@@ -120,7 +122,91 @@ def guardar_ajustes(datos: Ajustes):
     cambios = datos.model_dump(exclude_none=True)
     if "representado" in cambios:
         cambios["representado"] = " ".join(cambios["representado"].split())
+    if "cuit_agente_arba" in cambios:
+        cuit = arciba.solo_digitos(cambios["cuit_agente_arba"])
+        if cuit and not arciba.cuit_valido(cuit):
+            raise servicio.ErrorDeUso("El CUIT del agente de ARBA no es válido: revisá los 11 números.")
+        cambios["cuit_agente_arba"] = cuit
     return ajustes.guardar(cambios)
+
+
+# --- Retenciones de ARBA (quincenales) ------------------------------------------------------
+
+
+@app.post("/api/retenciones/revisar")
+async def revisar_retenciones(request: Request):
+    """Lee el TXT y dice de qué quincena es y cuánto da. No guarda nada."""
+    return await run_in_threadpool(retenciones.revisar, await request.body())
+
+
+@app.post("/api/retenciones", status_code=201)
+async def generar_retenciones(
+    request: Request,
+    nombre: str = Query(max_length=200),
+    periodo: str = Query(pattern=r"^\d{7}$"),
+    lote: int = Query(1, ge=1, le=99),
+):
+    """Guarda el original, el TXT con el nombre de ARBA, el ZIP y el Excel.
+
+    El cuerpo es el TXT tal cual, o un JSON {"original": texto del TXT, "filas": [...]} con
+    las líneas como quedaron en la página (editadas, agregadas o sacadas)."""
+    cuerpo = await request.body()
+    filas = None
+    if request.headers.get("content-type", "").startswith("application/json"):
+        try:
+            datos = json.loads(cuerpo)
+            contenido, filas = datos["original"].encode("utf-8"), datos["filas"]
+            if not isinstance(filas, list):
+                raise TypeError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise servicio.ErrorDeUso("Faltan el TXT original o las filas.") from None
+    else:
+        contenido = cuerpo
+    cuit = ajustes.leer()["cuit_agente_arba"]
+    return await run_in_threadpool(retenciones.generar, contenido, nombre, cuit, periodo, lote, filas)
+
+
+@app.get("/api/retenciones")
+def listar_retenciones():
+    return retenciones.listar()
+
+
+@app.get("/api/retenciones/{periodo}/{carpeta}/{archivo}")
+def descargar_retencion(periodo: str, carpeta: str, archivo: str):
+    camino = retenciones.ruta(periodo, carpeta, archivo)
+    if not camino:
+        raise servicio.NoExiste("Ese archivo no existe.")
+    return FileResponse(camino, filename=archivo)
+
+
+@app.post("/api/bots/arba/recorrer", status_code=202)
+def recorrer_arba(periodo: str = Query(pattern=r"^\d{7}$")):
+    """Muestra en ARBA el recorrido hasta el formulario de la quincena y frena.
+    No crea, no inicia, no sube ni modifica nada en ARBA."""
+    from .bots import arba
+
+    retenciones.validar_periodo(periodo)
+    if not cuenta.leer("arba"):
+        raise servicio.ErrorDeUso("Falta la credencial de ARBA: cargala en Configuración.")
+    return procesos.iniciar(procesos.GENERAL, arba.titulo(periodo), lambda p: arba.recorrer(p, periodo)).a_dict()
+
+
+@app.get("/api/bots/arba/recorridos")
+def recorridos_arba():
+    """Los recorridos del bot de ARBA, del más nuevo al más viejo (para retomar desde la página)."""
+    from .bots import arba
+
+    lista = []
+    for p in procesos.historial(procesos.GENERAL):
+        if p["titulo"].startswith(arba.titulo("")):
+            periodo = p["titulo"].rsplit(" ", 1)[-1]
+            ultimo = next((l for l in reversed(p["registro"]) if l["nivel"] in ("error", "aviso", "ok")), None)
+            lista.append({"id": p["id"], "periodo": periodo,
+                          "periodo_nombre": retenciones.nombre_periodo(periodo) if retenciones.PERIODO_RE.match(periodo) else periodo,
+                          "estado": p["estado"], "inicio": p["inicio"], "fin": p["fin"],
+                          "llego": any(arba.LLEGO in l["texto"] for l in p["registro"]),
+                          "ultimo": ultimo["texto"] if ultimo else ""})
+    return lista
 
 
 # --- Procesos en segundo plano (uno a la vez) -------------------------------------------

@@ -96,7 +96,7 @@ de la página. Para empezar de cero, se borra esa carpeta con la app cerrada.
 
 ## Uso
 
-La página (ARCIBA Control) tiene una barra lateral con las secciones y, arriba, el **período en
+La página (Control Tributario, antes ARCIBA Control) tiene una barra lateral con las secciones y, arriba, el **período en
 uso** (lo usan Conciliación, Validaciones, Hallazgos y Automatización), el estado del sistema y la
 ayuda «?».
 

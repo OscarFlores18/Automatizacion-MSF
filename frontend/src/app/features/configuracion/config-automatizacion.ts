@@ -37,6 +37,9 @@ import { CuitPipe } from '../../shared/pipes/cuit.pipe';
           @if (representados().length) { Las opciones son las de tu cuenta miBA, leídas por el bot el {{ leidos() | date: 'dd/MM/yyyy HH:mm' }}. }
           @else { Las demás empresas aparecen después de la primera corrida de un bot. }
         </p>
+        <label class="mf-campo md:max-w-xs" title="Va en el nombre del lote de retenciones: ER-CUIT-AAAAMMQ-6-LOTE1"><span>CUIT del agente en ARBA (retenciones)</span>
+          <input class="mf-input mono" name="cuitArba" inputmode="numeric" [(ngModel)]="cuitArba" placeholder="30-70925053-8" />
+        </label>
         <label class="mf-check items-start">
           <input type="checkbox" class="mt-1" name="comparar" [(ngModel)]="comparar" />
           <span>Comparar con e-ARCIBA en cada ejecución
@@ -59,6 +62,7 @@ export class ConfigAutomatizacion {
   protected pausa = 3;
   protected representado = '';
   protected comparar = true;
+  protected cuitArba = '';
 
   constructor() {
     Promise.all([this.config.representados(), this.config.ajustes()]).then(
@@ -67,6 +71,7 @@ export class ConfigAutomatizacion {
         this.leidos.set(r.actualizado);
         this.pausa = a.pausa_agip_s;
         this.comparar = a.comparar_earciba;
+        this.cuitArba = a.cuit_agente_arba;
         // Guardado por nombre (el predeterminado): se muestra la opción de la lista que le corresponde.
         const porNombre = r.opciones.filter((o) => o.nombre.toLowerCase().includes(a.representado.toLowerCase()));
         this.representado = !/^\d{11}$/.test(a.representado) && porNombre.length === 1 ? porNombre[0].cuit : a.representado;
@@ -88,7 +93,8 @@ export class ConfigAutomatizacion {
   protected async guardar() {
     this.guardando.set(true);
     try {
-      const a = await this.config.guardarAjustes({ pausa_agip_s: this.pausa, representado: this.representado, comparar_earciba: this.comparar });
+      const a = await this.config.guardarAjustes({ pausa_agip_s: this.pausa, representado: this.representado, comparar_earciba: this.comparar, cuit_agente_arba: this.cuitArba });
+      this.cuitArba = a.cuit_agente_arba;
       this.pausa = a.pausa_agip_s;
       this.error.set([]);
       const elegido = this.representados().find((o) => o.cuit === a.representado)?.nombre ?? this.nombreElegido();

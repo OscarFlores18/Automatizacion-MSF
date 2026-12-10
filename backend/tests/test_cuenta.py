@@ -70,7 +70,7 @@ def test_borrar(api, llavero):
 
 
 def test_ajustes(api):
-    base = {"pausa_agip_s": 3.0, "representado": "MATERIALES SAN FERNANDO", "navegador_oculto": False, "comparar_earciba": True}
+    base = {"pausa_agip_s": 3.0, "representado": "MATERIALES SAN FERNANDO", "navegador_oculto": False, "comparar_earciba": True, "cuit_agente_arba": "30709250538"}
     assert api.get("/api/ajustes").json() == base
     assert api.put("/api/ajustes", json={"pausa_agip_s": 5}).json() == base | {"pausa_agip_s": 5.0}
     assert api.put("/api/ajustes", json={"representado": "  Empresa   SA "}).json()["representado"] == "Empresa SA"
