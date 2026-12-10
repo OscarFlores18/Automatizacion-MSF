@@ -279,3 +279,12 @@ def test_excel_de_cada_paso_y_vista_previa(api):
     txt = api.get(f"{url}/depuracion/archivo/txt").content.decode("utf-8").splitlines()
     vista_txt = api.get(f"{url}/depuracion/txt-final-vista").json()["archivos"]
     assert vista_txt[0]["tipo"] == "RP" and vista_txt[0]["lineas"] == txt and len(txt) == hojas[0]["total"] - 1
+    # Mismo orden en los dos: cada fila del Excel es la misma línea del TXT (comprobante en la misma posición).
+    from app import arciba
+    ini = 0
+    for campo, largo in arciba.CAMPOS_RP:
+        if campo == "nro_comprobante":
+            break
+        ini += largo
+    col = hojas[0]["titulos"]["celdas"].index(next(c for c in hojas[0]["titulos"]["celdas"] if c["v"] == "Nro comprobante"))
+    assert [f["celdas"][col]["v"] for f in hojas[0]["filas"][1:]] == [l[ini:ini + 16] for l in txt]

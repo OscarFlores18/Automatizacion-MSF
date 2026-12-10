@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import copy
+from datetime import date
 from decimal import Decimal
 from io import BytesIO
 
@@ -362,7 +363,8 @@ def excel_txt_paso(paso: str, dep: dict) -> bytes:
         _hoja(libro, "TXT final", [*titulos, "Qué cambió", "AGIP"], (
             ([linea, *(_valor(r, c) for c in campos), (detalle.get(linea) or {}).get("motivo") or "",
               AGIP_TEXTO.get((detalle.get(linea) or {}).get("agip", ""), "")], colores(linea))
-            for linea, r in dep["final_rp"]
+            # En el mismo orden que el TXT final (por fecha, como lo exige AGIP): la fila 2 es la línea 1 del TXT.
+            for linea, r in sorted(dep["final_rp"], key=lambda x: arciba.a_fecha(x[1]["fecha"]) or date.max)
         ))
     return _libro_bytes(libro)
 
