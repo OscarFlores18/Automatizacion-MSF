@@ -12,15 +12,17 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
   celeste: { texto: 'Celeste: falta buscar en AGIP', fondo: '#DDEBF7' },
 };
 
-/** Arriba de cada paso: el Excel como va quedando (hoja «Libro Mayor» con colores y hoja «TXT»).
- *  El ojo abre la vista previa del archivo entero; al lado se descarga. */
+/** Junto al título de cada paso: el Excel como va quedando (hoja «Libro Mayor» con colores y hoja
+ *  «TXT»). El ojo abre la vista previa del archivo entero; al lado se descarga. */
 @Component({
   selector: 'app-arciba-vista-excel',
   imports: [DecimalPipe, Icono],
   styles: `
-    .vx-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; }
-    .vx-barra p { margin: 0; }
-    .vx-ojo { display: inline-flex; align-items: center; gap: 8px; }
+    :host { display: inline-flex; }
+    .vx-iconos { display: inline-flex; gap: 4px; }
+    .vx-icono { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--color-borde); border-radius: 9px; background: #fff; color: var(--color-acento-texto, #1b4f8f); cursor: pointer; }
+    .vx-icono:hover { border-color: var(--color-acento); background: var(--color-info-suave, #eef4fc); }
+    .vx-icono:focus-visible { outline: 2px solid var(--color-acento); outline-offset: 2px; }
     .vx-fondo { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px; background: rgba(10, 20, 40, 0.55); }
     .vx-ventana { display: flex; flex-direction: column; width: min(1500px, 100%); height: min(92vh, 100%); border-radius: 10px; background: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35); overflow: hidden; }
     .vx-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #dde1e7; }
@@ -40,16 +42,12 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
     .vx-cargando { padding: 24px; color: var(--color-tenue); }
   `,
   template: `
-    <section class="mf-panel vx-barra" aria-label="Excel de este paso">
-      <p><b>{{ titulo() }}</b> <span class="mf-sub">· {{ detalle() }}</span></p>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class="mf-btn vx-ojo" (click)="abrir()" title="Ver la vista previa del Excel">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
-          Vista previa
-        </button>
-        <a class="mf-btn mf-btn-suave" [href]="s.excel(paso())" download><app-icono nombre="descargar" [tamano]="15" /> Descargar Excel</a>
-      </div>
-    </section>
+    <span class="vx-iconos">
+      <button type="button" class="vx-icono" (click)="abrir()" [title]="'Ver el ' + titulo().toLowerCase() + ': ' + detalle()" aria-label="Vista previa del Excel de este paso">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+      <a class="vx-icono" [href]="s.excel(paso())" download title="Descargar el Excel de este paso" aria-label="Descargar el Excel de este paso"><app-icono nombre="descargar" [tamano]="18" /></a>
+    </span>
 
     @if (abierto()) {
       <div class="vx-fondo" (click)="cerrar()">

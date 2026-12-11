@@ -34,6 +34,14 @@ const ESTADOS: Record<VistaDepuracion['descuento']['estado'], string> = {
     .cc-tab { padding: 8px 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--color-tenue); font-weight: 700; cursor: pointer; }
     .cc-tab.activo { border-bottom-color: var(--color-acento); color: var(--color-texto); }
     .cc-tab:focus-visible { outline: 2px solid var(--color-vivo); outline-offset: -2px; }
+    .cc-descuento { border: 1px solid #f4b183; border-left: 6px solid #e07b39; background: #fffaf6; }
+    .cc-desc-cab { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .cc-desc-suma { min-width: 170px; padding: 8px 14px; border-radius: 10px; background: #e9f8ef; color: #1e7a45; text-align: right; }
+    .cc-desc-suma.mal { background: #fdeee6; color: #a4501b; }
+    .cc-desc-suma span { display: block; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+    .cc-desc-suma b { display: block; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+    .cc-desc-suma small { font-weight: 700; }
+    .cc-desc-tabla { max-height: 300px; overflow-y: auto; background: #fff; border-radius: 8px; }
     tr.amarillo td { background: #fff2cc; }
     tr.naranja td { background: #f8cbad; }
     tr.clic { cursor: pointer; }
@@ -67,6 +75,48 @@ const ESTADOS: Record<VistaDepuracion['descuento']['estado'], string> = {
           </section>
         }
 
+        @if (d.descuento.estado !== 'nada_que_descontar' || d.descuento.lineas.length) {
+          <section class="mf-panel cc-descuento" aria-labelledby="t-desc">
+            <div class="cc-desc-cab">
+              <div class="min-w-0 flex-1 basis-96">
+                <h2 id="t-desc" class="m-0 text-lg font-extrabold">Se le descuenta a {{ d.cliente }}: {{ d.descuento.objetivo | number: '1.2-2' }}</h2>
+                <p class="mf-sub m-0 mt-1">
+                  Las {{ d.notas_no_encontradas.cantidad }} notas de crédito que no se anulan con nada se compensan sacando del TXT líneas de este cliente por ese total.
+                  {{ estados[d.descuento.estado] }}
+                </p>
+              </div>
+              <div class="cc-desc-suma" [class.mal]="faltante() !== 0">
+                <span>Marcadas</span>
+                <b>{{ sumaMarcadas() | number: '1.2-2' }}</b>
+                <small>@if (faltante() === 0) { ✓ cubre el total } @else { {{ faltante() > 0 ? 'faltan' : 'sobran' }} {{ abs(faltante()) | number: '1.2-2' }} }</small>
+              </div>
+            </div>
+            @if (d.descuento.lineas.length) {
+              <div class="mf-scroll cc-desc-tabla">
+                <table class="mf-tabla">
+                  <thead><tr><th>Sacar</th><th>Línea del TXT</th><th>Fecha</th><th>CUIT</th><th>Comprobante</th><th class="num">Percepción</th><th>En el mayor</th></tr></thead>
+                  <tbody>
+                    @for (l of d.descuento.lineas; track l.indice) {
+                      <tr [class.naranja]="marcadas().has(l.indice)">
+                        <td><input type="checkbox" [checked]="marcadas().has(l.indice)" (change)="alternar(l.indice)" [attr.aria-label]="'Sacar la línea ' + l.linea" /></td>
+                        <td>{{ l.linea }}</td><td>{{ l.fecha }}</td><td class="mono">{{ l.documento | cuit }}</td><td>{{ l.comprobante }}</td>
+                        <td class="num">{{ l.total | number: '1.2-2' }}</td><td>{{ l.fila_mayor ? 'Fila ' + l.fila_mayor : '' }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+            <div class="flex flex-wrap items-end gap-2 mt-3">
+              @if (cambioElegidas()) { <button type="button" class="mf-btn mf-btn-chico" (click)="s.elegirDescuento([...marcadas()])">Guardar elección</button> }
+              @if (d.descuento.estado === 'manual') { <button type="button" class="mf-btn-link" (click)="s.elegirDescuento(null)">Volver a la búsqueda automática</button> }
+              <span class="flex-1"></span>
+              <label class="mf-campo"><span>Otro cliente (parte del nombre o CUIT)</span><input class="mf-input" [(ngModel)]="cliente" /></label>
+              <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="s.cambiarCliente(cliente)">Cambiar cliente</button>
+            </div>
+          </section>
+        }
+
         <div class="cc-kpis">
           <div class="cc-kpi"><span>Registros del TXT</span><strong>{{ d.conteo.registros_txt | number }}</strong><small>{{ d.conteo.movimientos_mayor | number }} movimientos del mes en el mayor</small></div>
           <div class="cc-kpi"><span>Notas de crédito</span><strong>{{ d.conteo.nc_detectadas | number }}</strong><small>Detectadas en el mayor</small></div>
@@ -89,38 +139,7 @@ const ESTADOS: Record<VistaDepuracion['descuento']['estado'], string> = {
           </div>
 
           @if (pestana() === 'naranja') {
-            <div class="mb-4">
-              <h3 class="m-0 mb-1 text-base font-bold">NC no encontradas → se descuentan de {{ d.cliente }}</h3>
-              <p class="mf-sub m-0 mb-2">Las {{ d.notas_no_encontradas.cantidad }} notas de crédito que no se anulan con nada suman <b>{{ d.descuento.objetivo | number: '1.2-2' }}</b>.
-                Se sacan del TXT líneas de este cliente por ese total. {{ estados[d.descuento.estado] }}
-                @if (+d.descuento.diferencia !== 0 && d.descuento.estado !== 'nada_que_descontar') { <span class="mf-badge mf-badge-aviso">Diferencia {{ d.descuento.diferencia | number: '1.2-2' }}</span> }</p>
-              <div class="flex flex-wrap items-end gap-2 mb-2">
-                <label class="mf-campo"><span>Cliente (parte del nombre o CUIT)</span><input class="mf-input" [(ngModel)]="cliente" /></label>
-                <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="s.cambiarCliente(cliente)">Cambiar cliente</button>
-              </div>
-              @if (d.descuento.lineas.length) {
-                <div class="mf-scroll">
-                  <table class="mf-tabla">
-                    <thead><tr><th>Sacar</th><th>Línea del TXT</th><th>Fecha</th><th>CUIT</th><th>Comprobante</th><th class="num">Percepción</th><th>En el mayor</th></tr></thead>
-                    <tbody>
-                      @for (l of d.descuento.lineas; track l.indice) {
-                        <tr [class.naranja]="marcadas().has(l.indice)">
-                          <td><input type="checkbox" [checked]="marcadas().has(l.indice)" (change)="alternar(l.indice)" [attr.aria-label]="'Sacar la línea ' + l.linea" /></td>
-                          <td>{{ l.linea }}</td><td>{{ l.fecha }}</td><td class="mono">{{ l.documento | cuit }}</td><td>{{ l.comprobante }}</td>
-                          <td class="num">{{ l.total | number: '1.2-2' }}</td><td>{{ l.fila_mayor ? 'Fila ' + l.fila_mayor : '' }}</td>
-                        </tr>
-                      }
-                    </tbody>
-                  </table>
-                </div>
-                <div class="flex flex-wrap items-center gap-2 mt-2">
-                  <span>Marcadas: <b>{{ sumaMarcadas() | number: '1.2-2' }}</b> de {{ d.descuento.objetivo | number: '1.2-2' }}</span>
-                  @if (cambioElegidas()) { <button type="button" class="mf-btn mf-btn-chico" (click)="s.elegirDescuento([...marcadas()])">Guardar elección</button> }
-                  @if (d.descuento.estado === 'manual') { <button type="button" class="mf-btn-link" (click)="s.elegirDescuento(null)">Volver a la búsqueda automática</button> }
-                </div>
-              }
-              <h3 class="m-0 mt-4 mb-1 text-base font-bold">Movimientos del mayor en naranja</h3>
-            </div>
+            <h3 class="m-0 mb-2 text-base font-bold">Movimientos del mayor en naranja</h3>
           }
 
           @if (pestana() === 'txt') {
@@ -223,6 +242,12 @@ export class ConciliacionArciba {
 
   protected readonly sumaMarcadas = computed(() =>
     (this.s.datos()?.descuento.lineas ?? []).filter((l) => this.marcadas().has(l.indice)).reduce((t, l) => t + +l.total, 0));
+  /** Cuánto falta (positivo) o sobra (negativo) para llegar al total a descontar. */
+  protected readonly faltante = computed(() => {
+    const objetivo = +(this.s.datos()?.descuento.objetivo ?? 0);
+    return Math.round((objetivo - this.sumaMarcadas()) * 100) / 100;
+  });
+  protected readonly abs = Math.abs;
   protected readonly cambioElegidas = computed(() => {
     const antes = new Set(this.s.datos()?.descuento.elegidas ?? []);
     const ahora = this.marcadas();

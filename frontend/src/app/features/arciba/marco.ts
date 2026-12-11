@@ -8,8 +8,8 @@ import { ArcibaService } from './arciba.service';
 import { PASOS_ARCIBA } from './pasos';
 import { VistaExcelArciba } from './vista-excel';
 
-/** Marco de cada paso de ARCIBA: título, errores, el bloqueo hasta que haya archivos y el OK del paso
- *  anterior, la vista previa del Excel, el OK de este paso y «anterior / siguiente». */
+/** Marco de cada paso de ARCIBA: título (con el ojo del Excel al lado y el OK en verde a la
+ *  derecha), errores, el bloqueo hasta que haya archivos y el OK del paso anterior, y «anterior / siguiente». */
 @Component({
   selector: 'app-arciba-marco',
   imports: [Alerta, DatePipe, Encabezado, Icono, RouterLink, VistaExcelArciba],
@@ -18,13 +18,33 @@ import { VistaExcelArciba } from './vista-excel';
     .am-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 4px; }
     .am-bloqueado { display: grid; justify-items: center; gap: 8px; padding: 36px 16px; text-align: center; color: var(--color-tenue); }
     .am-bloqueado strong { color: var(--color-texto, #1f2937); font-size: 1.05rem; }
-    .am-ok { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-left: 4px solid var(--color-acento, #2b7bd3); }
-    .am-ok.hecho { border-left-color: #2f9e5b; background: #f1faf4; }
-    .am-ok.vencido { border-left-color: var(--color-aviso, #d97706); background: #fff8eb; }
-    .am-ok p { margin: 0; }
+    .am-hecho { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid #9fd8b4; border-radius: 999px; background: #e9f8ef; color: #1e7a45; font-size: 0.86rem; font-weight: 700; }
+    .am-vencido { padding: 6px 12px; border-radius: 999px; background: #fff3dc; color: #9a5b00; font-size: 0.82rem; font-weight: 700; }
+    .am-dar { min-height: 46px; padding-inline: 20px; font-size: 1rem; font-weight: 800; animation: am-llamar 2.4s ease-in-out 3; }
+    @keyframes am-llamar { 0%, 100% { box-shadow: 0 4px 12px rgba(21, 128, 61, 0.28); } 50% { box-shadow: 0 0 0 6px rgba(22, 163, 74, 0.25), 0 4px 12px rgba(21, 128, 61, 0.28); } }
+    @media (prefers-reduced-motion: reduce) { .am-dar { animation: none; } }
   `,
   template: `
-    <app-encabezado [titulo]="'ARCIBA · ' + paso().nombre" [bajada]="bajada() || (s.periodo.nombre() ? s.periodo.nombre() + ' · ' : '') + paso().ayuda" />
+    <app-encabezado [titulo]="'ARCIBA · ' + paso().nombre" [bajada]="bajada() || (s.periodo.nombre() ? s.periodo.nombre() + ' · ' : '') + paso().ayuda">
+      @if (pasoExcel(); as r) { <app-arciba-vista-excel junto [paso]="r" /> }
+      @if (abierto()) {
+        @if (estado(); as e) {
+          @if (e.vigente) {
+            <span class="am-hecho" [title]="'Si cambia algo de este paso, el OK deja de valer.'">
+              <app-icono nombre="ok" [tamano]="16" /> Revisado · {{ e.usuario }} · {{ e.fecha | date: 'dd/MM HH:mm' }}
+            </span>
+            <button type="button" class="mf-btn-link text-sm" [disabled]="trabajando()" (click)="retirar()">Retirar el OK</button>
+            @if (siguiente(); as p) { <a class="mf-btn mf-btn-ok" [routerLink]="p.ruta">Seguir a {{ p.nombre }} →</a> }
+          } @else {
+            @if (e.ok) { <span class="am-vencido" title="Cambió algo después del OK: revisalo de nuevo y volvé a darlo.">Cambió algo después del OK</span> }
+            <button type="button" class="mf-btn mf-btn-ok am-dar" [disabled]="trabajando()" (click)="ok()"
+              [title]="'Revisá lo de abajo y la vista previa (el ojo).' + (siguiente() ? ' Con el OK se habilita ' + siguiente()!.nombre + '.' : '')">
+              <app-icono nombre="ok" [tamano]="18" /> OK, está revisado{{ siguiente() ? ': seguir a ' + siguiente()!.nombre : '' }}
+            </button>
+          }
+        }
+      }
+    </app-encabezado>
     @if (s.error().length) { <app-alerta nivel="error" [mensajes]="s.error()" [descartable]="true" (cerrado)="s.error.set([])" /> }
     @if (!s.periodo.id()) {
       <section class="mf-panel"><div class="am-bloqueado"><app-icono nombre="candado" [tamano]="28" /><strong>Este paso está bloqueado</strong>
@@ -36,29 +56,7 @@ import { VistaExcelArciba } from './vista-excel';
         <p class="m-0">{{ motivo }}</p>
         @if (falta(); as f) { <a class="mf-btn" [routerLink]="f.ruta">Ir a {{ f.nombre }}</a> }</div></section>
     } @else {
-      @if (paso().revision; as r) { @if (r !== 'archivos') { <app-arciba-vista-excel [paso]="r" /> } }
       <ng-content select="[arriba]" />
-      @if (paso().revision) {
-        @if (estado(); as e) {
-          <section class="mf-panel am-ok" [class.hecho]="e.vigente" [class.vencido]="e.ok && !e.vigente" aria-live="polite">
-            @if (e.vigente) {
-              <p><b>✓ Revisado.</b> OK de {{ e.usuario }} el {{ e.fecha | date: 'dd/MM/yyyy HH:mm' }}. Si cambia algo de este paso, el OK deja de valer.</p>
-              <div class="flex flex-wrap gap-2">
-                <button type="button" class="mf-btn mf-btn-suave" [disabled]="trabajando()" (click)="retirar()">Retirar el OK</button>
-                @if (siguiente(); as p) { <a class="mf-btn" [routerLink]="p.ruta">Seguir a {{ p.nombre }} →</a> }
-              </div>
-            } @else {
-              <p>
-                @if (e.ok) { <b>Cambió algo después del OK.</b> Revisalo de nuevo y volvé a dar el OK. }
-                @else { <b>¿Revisaste este paso?</b> Mirá lo de abajo y las vistas previas (el ojo). Con el OK se habilita {{ siguiente()?.nombre }}. }
-              </p>
-              <button type="button" class="mf-btn" [disabled]="trabajando()" (click)="ok()">
-                <app-icono nombre="ok" [tamano]="16" /> OK, está revisado{{ siguiente() ? ': seguir a ' + siguiente()!.nombre : '' }}
-              </button>
-            }
-          </section>
-        }
-      }
       <ng-content />
     }
     <nav class="am-pie" aria-label="Pasos de ARCIBA">
@@ -83,6 +81,13 @@ export class ArcibaMarco {
   protected readonly siguiente = computed(() => {
     const p = PASOS_ARCIBA[this.indice() + 1];
     return p && p.ruta !== '/historial' ? p : null;
+  });
+  /** El paso se puede usar: hay período, ya cargó y no está bloqueado. */
+  protected readonly abierto = computed(() => !!this.s.periodo.id() && !!(this.s.datos() || this.s.sinMayor()) && !this.bloqueo());
+  /** El paso cuyo Excel se ve con el ojo (Archivos finales tiene sus propias vistas). */
+  protected readonly pasoExcel = computed(() => {
+    const r = this.paso().revision;
+    return this.abierto() && r && r !== 'archivos' ? r : null;
   });
   protected readonly bloqueo = computed(() => (this.s.datos() || this.s.sinMayor() ? this.s.bloqueo(this.ruta()) : null));
   /** El primer paso que falta completar para abrir este. */

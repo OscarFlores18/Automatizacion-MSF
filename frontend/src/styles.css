@@ -1643,7 +1643,8 @@ body {
 .pg-cabecera { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .pg-cabecera h1 { margin: 0; color: var(--color-texto); font-size: 1.45rem; font-weight: 800; letter-spacing: -0.01em; }
 .pg-cabecera p { margin: 4px 0 0; color: var(--color-tenue); font-size: 0.9rem; }
-.pg-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+.pg-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pg-titulo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 
 /* Barra de filtros arriba de una tabla. */
 .pg-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
