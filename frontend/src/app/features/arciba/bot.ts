@@ -2,19 +2,16 @@ import { DecimalPipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ProcesoService } from '../../core/services/proceso.service';
+import { AvanceBot } from '../../shared/components/avance-bot';
 import { ConfirmModal } from '../../shared/components/confirm-modal';
 import { ArcibaService } from './arciba.service';
 import { ArcibaMarco } from './marco';
 
 /** Paso 7: el bot sube el TXT final aprobado a e-ARCIBA y frena. Nunca presenta la DDJJ. */
 @Component({
-  imports: [ArcibaMarco, ConfirmModal, DecimalPipe, RouterLink],
+  imports: [ArcibaMarco, AvanceBot, ConfirmModal, DecimalPipe, RouterLink],
   styles: `
     ol.bt-recorrido { margin: 0; padding-left: 22px; display: grid; gap: 4px; font-size: 0.92rem; }
-    .bt-registro { max-height: 320px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; background: #0f1a2b; color: #d6e2f3; font-size: 0.82rem; line-height: 1.5; }
-    .bt-registro .aviso { color: #ffd38a; }
-    .bt-registro .error { color: #ff9b9b; }
-    .bt-registro .ok { color: #9fe3b6; }
   `,
   template: `
     <app-arciba-marco ruta="/arciba/bot">
@@ -54,11 +51,7 @@ import { ArcibaMarco } from './marco';
         </app-confirm-modal>
 
         @if (ultimo(); as p) {
-          <section class="mf-panel" aria-labelledby="t-res">
-            <div class="mf-panel-titulo"><h2 id="t-res">{{ p.titulo }}</h2><span class="mf-sub">{{ estados[p.estado] ?? p.estado }} · {{ p.paso }}</span></div>
-            <pre class="bt-registro">@for (l of p.registro; track $index) {<span [class]="l.nivel">{{ l.hora.slice(11, 19) }}  {{ l.texto }}</span>
-}</pre>
-          </section>
+          <app-avance-bot [proceso]="p" nombre="Bot de AGIP" />
         }
       }
     </app-arciba-marco>
@@ -69,13 +62,10 @@ export class BotArciba {
   protected readonly proceso = inject(ProcesoService);
   protected readonly confirmar = signal(false);
   protected readonly lanzando = signal(false);
-  protected readonly estados: Record<string, string> = {
-    corriendo: 'En curso', terminado: 'Terminado', con_pendientes: 'Con pendientes', error: 'Con error', cancelado: 'Cancelado', cortado: 'Cortado',
-  };
   /** El último proceso del bot de e-ARCIBA de este período. */
   protected readonly ultimo = computed(() => {
     const p = this.proceso.actual();
-    return p && p.periodo === this.s.periodo.id() && /e-ARCIBA/.test(p.titulo) ? p : null;
+    return p && p.periodo === this.s.periodo.id() && /carga/i.test(p.titulo) ? p : null;
   });
 
   protected async lanzar(ensayo: boolean) {

@@ -205,11 +205,17 @@ export interface Credencial {
 export interface LineaRegistro {
   hora: string;
   texto: string;
-  nivel: 'info' | 'ok' | 'aviso' | 'error';
+  /** «paso»: empieza un paso; las que siguen son de ese paso. */
+  nivel: 'info' | 'ok' | 'aviso' | 'error' | 'paso';
 }
+
+/** La sección del menú donde se ve un proceso. */
+export type SeccionProceso = 'arciba' | 'retenciones' | 'percepciones' | 'debito-credito';
 
 export interface Proceso {
   id: string;
+  /** Los guardados antes de que existiera no la tienen. */
+  seccion?: SeccionProceso;
   periodo: string;
   titulo: string;
   estado: 'corriendo' | 'terminado' | 'con_pendientes' | 'error' | 'cancelado' | 'cortado';

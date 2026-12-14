@@ -35,19 +35,19 @@ def test_el_bot_pide_la_cuenta_y_manda_los_cuit_de_los_1(api, monkeypatch):
     from app import cuenta
 
     url = preparar(api)
-    r = api.post(f"{url}/earciba/consultar-cuit", json={"ensayo": False})
+    r = api.post(f"{url}/earciba/consultar-cuit", json={})
     assert r.status_code == 409 and "cuenta miBA" in r.json()["detail"]
     monkeypatch.setattr(cuenta, "leer", lambda nombre: {"usuario": "prueba"})
     pedido = {}
 
     def iniciar(periodo, titulo, trabajo):
-        monkeypatch.setattr(earciba_consulta, "consultar", lambda p, per, cuits, ensayo, aunque=False: pedido.update(cuits=cuits, ensayo=ensayo, aunque=aunque))
+        monkeypatch.setattr(earciba_consulta, "consultar", lambda p, per, cuits, aunque=False: pedido.update(cuits=cuits, aunque=aunque))
         trabajo(None)
         return procesos.Proceso(id="x", periodo=periodo, titulo=titulo)
 
     monkeypatch.setattr(procesos, "iniciar", iniciar)
-    assert api.post(f"{url}/earciba/consultar-cuit", json={"ensayo": False}).status_code == 202
-    assert [c["documento"] for c in pedido["cuits"]] == [CUIT_SIN_VERIFICAR] and pedido["ensayo"] is False
+    assert api.post(f"{url}/earciba/consultar-cuit", json={}).status_code == 202
+    assert [c["documento"] for c in pedido["cuits"]] == [CUIT_SIN_VERIFICAR] and pedido["aunque"] is False
 
 
 E = earciba_consulta
@@ -101,7 +101,7 @@ class Pagina:
         return self.seleccion if script == E._SELECCIONAR else True
 
 
-def _consultar(monkeypatch, pagina, cuits=1, ensayo=False, igual=True):
+def _consultar(monkeypatch, pagina, cuits=1, igual=True):
     from contextlib import nullcontext
 
     from app.bots import earciba, miba, navegador, seguro
@@ -115,7 +115,7 @@ def _consultar(monkeypatch, pagina, cuits=1, ensayo=False, igual=True):
     monkeypatch.setattr(E, "PAUSA", 0)
     p = procesos.Proceso(id="t", periodo="2026-10", titulo="prueba")
     try:
-        r = E.consultar(p, "2026-10", [{"documento": CUIT_SIN_VERIFICAR, "razon_social": "X"}] * cuits, ensayo, igual)
+        r = E.consultar(p, "2026-10", [{"documento": CUIT_SIN_VERIFICAR, "razon_social": "X"}] * cuits, igual)
     except E.Frenado as e:
         r = str(e)
     return r, " ".join(x["texto"] for x in p.registro if x["nivel"] == "error")
@@ -169,10 +169,6 @@ def test_cuando_no_agrega_nada(api, monkeypatch):
     pagina = Pagina(ddjj=[NUEVA, ORIGINAL])
     r, _ = _consultar(monkeypatch, pagina)
     assert "sin presentar" in r and pagina.hecho == []
-    # El ensayo encuentra los botones y no aprieta ninguno.
-    pagina = Pagina()
-    r, _ = _consultar(monkeypatch, pagina, ensayo=True, igual=False)
-    assert r["ddjj_del_mes"] == ["Original"] and pagina.hecho == []
 
 
 def test_nueva_ddjj_solo_si_es_una_sola_y_esta_abierta():

@@ -45,6 +45,8 @@ class Proceso:
     titulo: str
     # corriendo | terminado | con_pendientes | error | cancelado | cortado
     estado: str = "corriendo"
+    # En qué pantalla se ve: arciba | retenciones | percepciones | debito-credito
+    seccion: str = "arciba"
     paso: str = ""
     actual: int = 0
     total: int = 0
@@ -59,7 +61,7 @@ class Proceso:
     _evento: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def anotar(self, texto: str, nivel: str = "info") -> None:
-        """Una línea del registro: info, ok, aviso o error."""
+        """Una línea del registro: info, ok, aviso o error. «paso»: empieza un paso (agrupa a las que siguen)."""
         self.registro.append({"hora": _ahora(), "texto": texto, "nivel": nivel})
         _guardar(self)
 
@@ -69,7 +71,7 @@ class Proceso:
         if not self.etapas:
             self.actual, self.total = actual, total
         self.paso = paso
-        self.anotar(paso)
+        self.anotar(paso, "paso")
 
     def etapa(self, indice: int, estado: str, detalle: str = "") -> None:
         """Marca una etapa. Al empezarla, pasa a ser el paso actual; el detalle va al registro."""
@@ -79,7 +81,7 @@ class Proceso:
             e["detalle"] = detalle
         if estado == "corriendo":
             self.paso, self.actual, self.total = e["nombre"], indice + 1, len(self.etapas)
-            self.anotar(e["nombre"])
+            self.anotar(e["nombre"], "paso")
         elif detalle:
             nivel = {"ok": "ok", "aviso": "aviso", "error": "error", "bloqueada": "aviso"}.get(estado, "info")
             self.anotar(detalle, nivel)
@@ -115,12 +117,12 @@ def _guardar(p: Proceso) -> None:
     archivo.write_text(json.dumps(p.a_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def iniciar(periodo: str, titulo: str, trabajo: Callable[[Proceso], dict | None]) -> Proceso:
+def iniciar(periodo: str, titulo: str, trabajo: Callable[[Proceso], dict | None], seccion: str = "arciba") -> Proceso:
     global _actual
     with _candado:
         if _actual and _actual.estado == "corriendo":
             raise Ocupado(f"Ya hay un proceso corriendo ({_actual.titulo}). Esperá a que termine o cancelalo.")
-        _actual = Proceso(id=f"{datetime.now():%Y-%m-%d_%H%M%S_%f}", periodo=periodo, titulo=titulo)
+        _actual = Proceso(id=f"{datetime.now():%Y-%m-%d_%H%M%S_%f}", periodo=periodo, titulo=titulo, seccion=seccion)
         _actual.anotar(f"Empieza: {titulo}.")
         proceso = _actual
     threading.Thread(target=_correr, args=(proceso, trabajo), name=f"proceso-{periodo}", daemon=True).start()

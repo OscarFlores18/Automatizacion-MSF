@@ -311,6 +311,26 @@ def cargar(periodo: str, cual: str, nombre: str, contenido: bytes, origen: str =
     return resumen(periodo)
 
 
+def historial() -> list[dict]:
+    """Un renglón por mes cargado: qué falta y los papeles completos para volver a bajarlos."""
+    lista = []
+    for carpeta in sorted(CARPETA.glob("????-??"), reverse=True) if CARPETA.is_dir() else []:
+        try:
+            r = resumen(carpeta.name)
+        except (ErrorDeUso, MayorInvalido, ValueError, KeyError, OSError):
+            continue  # un mes dañado no tapa a los demás: al abrirlo se ve el error
+        if not r["archivos"]:
+            continue
+        hechas = [c["hecha"] for c in r["compensaciones"] if c["hecha"]]
+        lista.append({"periodo": r["periodo"], "periodo_nombre": r["periodo_nombre"], "listo": r["listo"],
+                      "con_mayor": "mayor" in r["archivos"], "problemas": len(r["problemas"]),
+                      "cargado": max(a["cargado"] for a in r["archivos"].values()),
+                      "total": _plata(sum((Decimal(str(b["total"])) for b in r["bancos"]), CERO)),
+                      "asiento": bool(r["asiento"] and r["asiento"]["revision"] and r["asiento"]["revision"]["respuesta"] == "si"),
+                      "bancos": len(r["compensaciones"]), "hechas": len(hechas)})
+    return lista
+
+
 def _mover(periodo: str, meses: int) -> tuple[int, int]:
     anio, mes = map(int, periodo.split("-"))
     n = anio * 12 + mes - 1 + meses

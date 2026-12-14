@@ -6,6 +6,7 @@ import { ProcesoService } from '../core/services/proceso.service';
 import { ArcibaService } from '../features/arciba/arciba.service';
 import { PASOS_ARCIBA } from '../features/arciba/pasos';
 import { Icono } from '../shared/components/icono';
+import { SeccionProceso } from '../shared/models/modelos';
 
 interface Seccion {
   ruta: string;
@@ -18,6 +19,8 @@ interface Seccion {
   tambien?: string[];
   /** Todavía no está hecho: se ve en el menú pero no se puede abrir. */
   proximamente?: boolean;
+  /** Los procesos que se ven en esta sección: mientras corre uno, gira el círculo. */
+  proceso?: SeccionProceso;
 }
 
 const SECCIONES: Seccion[] = [
@@ -30,10 +33,11 @@ const SECCIONES: Seccion[] = [
     partes: PASOS_ARCIBA.map((p, i) => ({ ruta: p.ruta, nombre: `${i + 1}. ${p.nombre}`, icono: p.icono })),
     // Pantallas a las que también lleva ARCIBA (sin entrada propia en el menú).
     tambien: ['/automatizacion', '/arciba', '/contribuyentes', '/validaciones', '/hallazgos', '/depuracion'],
+    proceso: 'arciba',
   },
-  { ruta: '/retenciones', nombre: 'ARBA Retenciones', icono: 'planilla', ayuda: 'ARBA · retenciones quincenales: Excel, TXT y ZIP' },
-  { ruta: '/percepciones', nombre: 'ARBA Percepciones', icono: 'planilla', ayuda: 'ARBA · percepciones (actividad 7): alícuotas, TXT y ZIP con hash' },
-  { ruta: '/debito-credito', nombre: 'Débito y Crédito', icono: 'conciliacion', ayuda: 'Xubio y ARCA, ESBA Florida · importes por banco, asiento y compensaciones' },
+  { ruta: '/retenciones', nombre: 'ARBA Retenciones', icono: 'planilla', ayuda: 'ARBA · retenciones quincenales: Excel, TXT y ZIP', proceso: 'retenciones' },
+  { ruta: '/percepciones', nombre: 'ARBA Percepciones', icono: 'planilla', ayuda: 'ARBA · percepciones (actividad 7): alícuotas, TXT y ZIP con hash', proceso: 'percepciones' },
+  { ruta: '/debito-credito', nombre: 'Débito y Crédito', icono: 'conciliacion', ayuda: 'Xubio y ARCA, ESBA Florida · importes por banco, asiento y compensaciones', proceso: 'debito-credito' },
   { ruta: '/configuracion/credenciales', nombre: 'Credenciales', icono: 'llave', ayuda: 'Las cuentas con las que entran los bots' },
 ];
 
@@ -80,7 +84,7 @@ const SECCIONES: Seccion[] = [
         } @else {
         <a class="sb-item" [routerLink]="s.ruta" [class.activo]="dentroDe(s)" [attr.aria-current]="url() === s.ruta ? 'page' : null" [title]="s.ayuda">
           <span class="sb-texto">{{ s.nombre }}</span>
-          @if (s.ruta === '/percepciones' && proceso.corriendo()) { <span class="sb-giro" aria-label="Hay un proceso en curso"></span> }
+          @if (s.proceso && proceso.corriendo() && proceso.de(s.proceso)) { <span class="sb-giro" role="img" aria-label="Trabajando" title="Hay un bot trabajando en esta sección"></span> }
         </a>
         @if (s.partes && dentroDe(s)) {
           <div class="sb-sub">

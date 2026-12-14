@@ -6,7 +6,7 @@ débito e Impuesto al crédito) → Aplicar → exportar a Excel.
 El ingreso y el cambio de empresa siguen los del bot de «Control de Facturas». La pantalla del
 Libro Mayor todavía no se vio: se supone que es como la de los libros de IVA (un iframe con
 fechas, «Aplicar» y el botón de exportar). Si no coincide, el bot guarda una captura, frena y lo
-dice; mientras tanto el Excel se puede cargar a mano.
+dice.
 """
 
 from __future__ import annotations
@@ -113,9 +113,9 @@ def _no_coincide(pagina, p: Proceso, que: str) -> Frenado:
     carpeta = navegador.guardar_captura(pagina, "xubio-libro-mayor")
     for n, marco in enumerate(m for m in pagina.frames if m is not pagina.main_frame and es_de_xubio(m.url)):
         (Path(carpeta) / f"xubio-libro-mayor-marco{n}.html").write_text(marco.content(), encoding="utf-8")
-    p.anotar(f"Captura guardada en {carpeta}.")
-    return Frenado(f"El bot frenó en el Libro Mayor de Xubio: {que}. No se cambió nada. Quedó guardada una captura para ajustar el bot; "
-                   "mientras tanto podés exportar el Excel a mano y cargarlo.")
+    p.anotar("Se guardó una captura de la pantalla de Xubio.")
+    return Frenado(f"El bot frenó en el Libro Mayor de Xubio: {que}. No se cambió nada. Quedó guardada una captura: "
+                   "con eso se ajusta el bot.")
 
 
 def _abrir_mayor(pagina, p: Proceso):

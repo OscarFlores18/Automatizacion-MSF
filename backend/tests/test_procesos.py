@@ -262,3 +262,21 @@ def test_evidencias_solo_png_de_la_carpeta(api):
     assert api.get("/api/evidencias", params={"desde": "2026-12-10T00:00:00"}).json() == []
     assert api.get("/api/evidencias/2026-12-09_100000/despues-del-ingreso.png").status_code == 200
     assert api.get("/api/evidencias/2026-12-09_100000/despues-del-ingreso.html").status_code == 404
+
+
+def test_cada_bot_avisa_a_que_seccion_pertenece(api, llavero, monkeypatch):
+    """El avance se muestra solo en su sección: lo de ARCIBA no aparece en ARBA Percepciones."""
+    from app import cuenta, procesos
+
+    for sistema, usuario in (("arba", "20000000001"), ("xubio", "prueba@example.com"), ("agip", "prueba@example.com")):
+        cuenta.guardar(sistema, usuario, "clave-de-prueba")
+    monkeypatch.setattr(procesos.threading, "Thread", lambda **k: type("Hilo", (), {"start": lambda self: None})())
+    esperado = {
+        "/api/bots/arba/recorrer?periodo=2026101": "retenciones", "/api/bots/arba/percepciones?periodo=2026100": "percepciones",
+        "/api/debito-credito/2026-10/bot/mayor": "debito-credito", "/api/bots/earciba/consultar": "arciba",
+    }
+    for url, seccion in esperado.items():
+        monkeypatch.setattr(procesos, "_actual", None)
+        r = api.post(url)
+        assert r.status_code == 202, r.text
+        assert r.json()["seccion"] == seccion

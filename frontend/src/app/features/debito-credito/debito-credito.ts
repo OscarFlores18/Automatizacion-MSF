@@ -7,13 +7,32 @@ import { ConfiguracionService } from '../../core/services/arciba.service';
 import { ProcesoService } from '../../core/services/proceso.service';
 import { ToastService } from '../../core/services/toast.service';
 import { Alerta } from '../../shared/components/alerta';
+import { AvanceBot } from '../../shared/components/avance-bot';
 import { ConfirmModal } from '../../shared/components/confirm-modal';
 import { Encabezado } from '../../shared/components/encabezado';
+import { Esqueleto } from '../../shared/components/esqueleto';
 import { Icono } from '../../shared/components/icono';
 import { Plegable } from '../../shared/components/plegable';
 import { nombresMeses } from '../../shared/models/modelos';
 
 type Cual = 'mayor' | 'papel';
+
+/** Un mes ya cargado, para volver a abrirlo. */
+interface MesCargado {
+  periodo: string;
+  periodo_nombre: string;
+  cargado: string;
+  listo: boolean;
+  con_mayor: boolean;
+  problemas: number;
+  total: number;
+  asiento: boolean;
+  bancos: number;
+  hechas: number;
+}
+
+/** El último mes que se miró: al volver de otra sección se abre ese. */
+let ultimoMes: { mes: number; anio: number } | null = null;
 
 interface Compensacion {
   banco: string;
@@ -57,11 +76,32 @@ interface Resumen {
 /**
  * Débito y Crédito (ESBA Florida): del Libro Mayor de Xubio y los papeles de trabajo salen los
  * importes por banco, el Excel completo, el asiento de reclasificación y las compensaciones de
- * ARCA. El bot solo baja el Libro Mayor: en Xubio y en ARCA guarda y confirma una persona.
+ * ARCA. Al cargar los papeles, el bot trae solo el Libro Mayor: en Xubio y en ARCA guarda y
+ * confirma una persona.
  */
 @Component({
-  imports: [Alerta, ConfirmModal, DatePipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable, RouterLink],
+  imports: [Alerta, AvanceBot, ConfirmModal, DatePipe, DecimalPipe, Encabezado, Esqueleto, FormsModule, Icono, Plegable, RouterLink],
   styles: `
+    .dc-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
+    @media (max-width: 1100px) { .dc-grilla { grid-template-columns: minmax(0, 1fr); } }
+    .dc-zona { display: flex; min-height: 140px; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; border: 2px dashed #c6d2e1; border-radius: 10px; background: #fafbfd; text-align: center; cursor: pointer; }
+    .dc-zona:hover, .dc-zona.encima { border-color: var(--color-acento); background: var(--color-info-suave); }
+    .dc-zona:focus-visible { outline: 2px solid var(--color-acento); outline-offset: 2px; }
+    .dc-zona p { margin: 0; color: var(--color-tenue); font-size: 0.8rem; }
+    .dc-zona .ic { color: var(--color-acento); }
+    .dc-cargado { display: flex; min-height: 64px; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 10px; background: #fff; }
+    .dc-cifras { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .dc-cifra { padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel-alt); }
+    .dc-cifra span { display: block; color: var(--color-tenue); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+    .dc-cifra b { font-size: 1.05rem; }
+    .dc-estado { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+    .dc-estado li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0 10px; color: var(--color-tenue); font-size: 0.88rem; }
+    .dc-estado i { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid var(--color-borde); border-radius: 50%; font-size: 0.75rem; font-style: normal; font-weight: 800; }
+    .dc-estado b { align-self: center; font-weight: 600; }
+    .dc-estado small { grid-column: 2; font-size: 0.78rem; }
+    .dc-estado .hecho { color: var(--color-texto); }
+    .dc-estado .hecho i { border-color: var(--color-ok); background: var(--color-ok); color: #fff; }
+    .dc-estado .mal i { border-color: var(--color-aviso); background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
     .dc-paso { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 1rem; font-weight: 800; }
     .dc-num { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--color-marino); color: #fff; font-size: 0.78rem; }
     .dc-dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -77,69 +117,43 @@ interface Resumen {
     .dc-importe { font-size: 1.5rem; font-weight: 800; }
     .dc-copiar { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-left: 4px; border: 1px solid var(--color-borde); border-radius: 6px; background: var(--color-panel); color: var(--color-tenue); cursor: pointer; vertical-align: middle; }
     .dc-copiar:hover { color: var(--color-acento); }
-    .dc-registro { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 0.82rem; }
-    .dc-registro .aviso { color: var(--color-aviso-texto); font-weight: 700; }
-    .dc-registro .error { color: var(--color-error-texto); font-weight: 700; }
-    .dc-registro .ok { color: var(--color-ok-texto); }
     tfoot td { font-weight: 800; }
   `,
   template: `
-    <app-encabezado titulo="Débito y Crédito" [bajada]="empresa() + ' · del Libro Mayor de Xubio a las compensaciones de ARCA, por banco.'">
-      <label class="mf-campo m-0"><span class="sr-only">Mes</span>
-        <select class="mf-select" [ngModel]="mes()" (ngModelChange)="mes.set(+$event); traer()">
-          @for (m of meses; track $index) { <option [value]="$index + 1">{{ m }}</option> }
-        </select></label>
-      <label class="mf-campo m-0"><span class="sr-only">Año</span>
-        <input class="mf-input w-24" type="number" min="2020" max="2100" [ngModel]="anio()" (change)="cambiarAnio($event)" /></label>
-    </app-encabezado>
+    <app-encabezado titulo="Débito y Crédito" [bajada]="empresa() + ' · Cargá los papeles de trabajo: el Libro Mayor se trae solo de Xubio y salen los importes por banco, el asiento y las compensaciones de ARCA.'" />
 
-    @if (error().length) { <app-alerta class="mb-3" nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
+    @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 
     @if (datos(); as d) {
-      <div class="flex flex-col gap-4">
-        <section class="mf-panel" aria-labelledby="dc-1">
-          <h2 id="dc-1" class="dc-paso"><span class="dc-num">1</span> Archivos de {{ d.periodo_nombre }}</h2>
-          <div class="dc-dos">
-            <div class="dc-caja">
-              <h3>Libro Mayor de Xubio</h3>
-              @if (d.archivos.mayor; as a) {
-                <p class="text-sm"><app-icono nombre="archivo" [tamano]="16" /> <b>{{ a.nombre }}</b><br /><span class="mf-tenue">{{ a.origen || 'Cargado a mano' }} · {{ a.cargado | date: 'dd/MM/yyyy HH:mm' }}</span></p>
-              } @else {
-                <p class="mf-sub">Impuesto al débito e Impuesto al crédito, del {{ d.fecha_desde }} al {{ d.fecha_hasta }}.</p>
-              }
-              <div class="dc-botones">
-                <button type="button" class="mf-btn mf-btn-chico" [disabled]="ocupado() || proceso.corriendo() || hayHechas() || !credencial()" (click)="bajarMayor()"><app-icono nombre="navegador" [tamano]="15" /> Traer de Xubio</button>
-                <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="ocupado() || hayHechas()" (click)="entradaMayor.click()"><app-icono nombre="subir" [tamano]="15" /> {{ d.archivos.mayor ? 'Reemplazar' : 'Cargar Excel' }}</button>
-              </div>
-              @if (credencial() === false) { <p class="mf-ayuda">Para usar el bot, cargá la cuenta de Xubio en <a routerLink="/configuracion/credenciales">Credenciales</a>.</p> }
-              <input #entradaMayor type="file" hidden accept=".xlsx" (change)="elegir('mayor', $event)" />
+    <div class="dc-grilla">
+      <div class="flex min-w-0 flex-col gap-4">
+        <section class="mf-panel" aria-labelledby="dc-1" data-tour="dc-papeles">
+          <h2 id="dc-1" class="dc-paso"><span class="dc-num">1</span> Papeles de trabajo</h2>
+          @if (d.archivos.papel; as a) {
+            <div class="dc-cargado">
+              <app-icono nombre="planilla" [tamano]="22" />
+              <span class="min-w-0 flex-1"><strong class="block truncate" [title]="a.nombre">{{ a.nombre }}</strong><small class="mf-sub block">Cargado el {{ a.cargado | date: 'dd/MM/yyyy HH:mm' }}</small></span>
+              <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="bloqueado()" (click)="entradaPapel.click()"><app-icono nombre="refrescar" [tamano]="15" /> Reemplazar</button>
             </div>
-            <div class="dc-caja">
-              <h3>Papeles de trabajo</h3>
-              @if (d.archivos.papel; as a) {
-                <p class="text-sm"><app-icono nombre="archivo" [tamano]="16" /> <b>{{ a.nombre }}</b><br /><span class="mf-tenue">Cargado a mano · {{ a.cargado | date: 'dd/MM/yyyy HH:mm' }}</span></p>
-              } @else {
-                <p class="mf-sub">El Excel histórico, con un renglón de débito y otro de crédito por mes. No se modifica: se completa una copia.</p>
-              }
-              <div class="dc-botones">
-                <button type="button" class="mf-btn mf-btn-chico" [class.mf-btn-suave]="d.archivos.papel" [disabled]="ocupado() || hayHechas()" (click)="entradaPapel.click()"><app-icono nombre="subir" [tamano]="15" /> {{ d.archivos.papel ? 'Reemplazar' : 'Cargar Excel' }}</button>
-              </div>
-              <input #entradaPapel type="file" hidden accept=".xlsx" (change)="elegir('papel', $event)" />
-            </div>
-          </div>
-          @if (procesoXubio(); as p) {
-            <div class="dc-caja mt-3" aria-live="polite">
-              <div class="dc-botones"><h3 class="flex-1">Bot de Xubio</h3>
-                @switch (p.estado) {
-                  @case ('corriendo') { <span class="mf-badge mf-badge-acento">{{ p.paso || 'Corriendo' }}</span> <button type="button" class="mf-btn mf-btn-suave mf-btn-mini" (click)="proceso.cancelar()">Cancelar</button> }
-                  @case ('terminado') { <span class="mf-badge mf-badge-ok">Terminado</span> }
-                  @case ('error') { <span class="mf-badge mf-badge-error">Frenó</span> }
-                  @default { <span class="mf-badge mf-badge-tenue">{{ p.estado }}</span> }
-                }
-              </div>
-              <ul class="dc-registro">@for (l of p.registro.slice(-6); track $index) { <li [class]="l.nivel">{{ l.texto }}</li> }</ul>
+          } @else {
+            <div class="dc-zona" [class.encima]="encima()" role="button" tabindex="0" aria-label="Cargar los papeles de trabajo"
+              (click)="entradaPapel.click()" (keydown.enter)="entradaPapel.click()" (keydown.space)="$event.preventDefault(); entradaPapel.click()"
+              (dragover)="$event.preventDefault(); encima.set(true)" (dragleave)="encima.set(false)" (drop)="soltar($event)">
+              <app-icono class="ic" nombre="planilla" [tamano]="28" [trazo]="1.75" />
+              <strong>Excel de papeles de trabajo <span class="text-[var(--color-error)]" title="Obligatorio">*</span></strong>
+              <p>Al cargarlo, el bot entra a Xubio y trae el Libro Mayor de {{ d.periodo_nombre }}. Tu Excel no se modifica.</p>
+              <p><span class="font-semibold text-[var(--color-acento-texto)]">Arrastralo acá</span> o hacé clic para elegirlo</p>
             </div>
           }
+          <input #entradaPapel type="file" hidden accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" (change)="elegirPapel($event)" />
+
+          @if (d.movimientos.length) {
+            <div class="dc-cifras mt-4">
+              @for (x of d.cuentas; track x.cuenta) { <div class="dc-cifra"><span>{{ x.nombre }}</span><b>{{ x.saldo | number: '1.2-2' }}</b></div> }
+              <div class="dc-cifra"><span>Total</span><b>{{ totalAsiento() | number: '1.2-2' }}</b></div>
+            </div>
+          }
+          @if (procesoXubio(); as p) { <app-avance-bot class="mt-4" [proceso]="p" nombre="Bot de Xubio · Libro Mayor" /> }
         </section>
 
         @if (d.problemas.length) { <app-alerta nivel="error" titulo="Para seguir hay que resolver esto" [mensajes]="d.problemas" /> }
@@ -158,13 +172,6 @@ interface Resumen {
                 </tbody>
                 <tfoot><tr><td>Saldo de la cuenta en Xubio</td>@for (c of d.cuentas; track c.cuenta) { <td class="num">{{ c.saldo | number: '1.2-2' }}</td> }<td class="num">{{ totalAsiento() | number: '1.2-2' }}</td></tr></tfoot>
               </table>
-            </div>
-            <div class="dc-botones mt-3">
-              @if (d.listo) {
-                <a class="mf-btn mf-btn-chico" [href]="enlace('actualizado')" download><app-icono nombre="descargar" [tamano]="15" /> Papeles de trabajo con {{ d.papel?.etiqueta }}</a>
-                <a class="mf-btn mf-btn-suave mf-btn-chico" [href]="enlace('papel')" download>Original</a>
-                <span class="mf-sub">Se completan las filas {{ d.papel?.filas?.join(' y ') }} de «{{ d.papel?.hoja }}». Lo demás queda igual.</span>
-              } @else if (!d.archivos.papel) { <span class="mf-sub">Cargá los papeles de trabajo para completar el Excel.</span> }
             </div>
           </section>
 
@@ -191,7 +198,7 @@ interface Resumen {
         }
 
         @if (d.listo && d.asiento; as a) {
-          <section class="mf-panel" aria-labelledby="dc-3">
+          <section class="mf-panel" aria-labelledby="dc-3" data-tour="dc-asiento">
             <h2 id="dc-3" class="dc-paso"><span class="dc-num">3</span> Asiento de reclasificación en Xubio</h2>
             <p class="mf-sub mt-0">Esto lo cargás y guardás vos en Xubio. Acá está qué poner en cada lugar.</p>
             <ol class="dc-lista">
@@ -230,7 +237,7 @@ interface Resumen {
           </section>
 
           @if (a.revision?.respuesta === 'si') {
-            <section class="mf-panel" aria-labelledby="dc-4">
+            <section class="mf-panel" aria-labelledby="dc-4" data-tour="dc-arca">
               <h2 id="dc-4" class="dc-paso"><span class="dc-num">4</span> Compensaciones en ARCA, una por banco</h2>
               <p class="mf-sub mt-0">Entrá a ARCA con la clave de {{ empresa() }} → Sistema de Cuentas Tributarias → Transacciones → Utilización de Créditos Especiales.</p>
               <dl class="dc-datos">
@@ -275,7 +282,80 @@ interface Resumen {
           }
         }
       </div>
-    }
+
+      <aside class="flex min-w-0 flex-col gap-4">
+        <section class="mf-panel flex flex-col gap-3" aria-labelledby="dc-mes" data-tour="dc-mes">
+          <h2 id="dc-mes" class="m-0 text-base font-extrabold">Mes a liquidar</h2>
+          <div class="grid grid-cols-[1fr_5.5rem] gap-3">
+            <label class="mf-campo"><span>Mes</span>
+              <select class="mf-select" [ngModel]="mes()" (ngModelChange)="abrir(+$event, anio())">
+                @for (m of meses; track m) { <option [ngValue]="$index + 1">{{ m }}</option> }
+              </select></label>
+            <label class="mf-campo"><span>Año</span><input class="mf-input" type="number" min="2020" max="2100" [ngModel]="anio()" (change)="cambiarAnio($event)" /></label>
+          </div>
+          <ol class="dc-estado" aria-label="Cómo va el mes">
+            @for (e of estado(); track e.nombre) {
+              <li [class.hecho]="e.como === 'hecho'" [class.mal]="e.como === 'mal'">
+                <i aria-hidden="true">{{ e.como === 'hecho' ? '✓' : e.como === 'mal' ? '!' : '' }}</i>
+                <b>{{ e.nombre }} <span class="sr-only">({{ e.como === 'hecho' ? 'hecho' : e.como === 'mal' ? 'para revisar' : 'pendiente' }})</span></b>
+                @if (e.detalle) { <small>{{ e.detalle }}</small> }
+              </li>
+            }
+          </ol>
+        </section>
+
+        <section class="mf-panel flex flex-col gap-3" aria-labelledby="dc-mayor" data-tour="dc-mayor">
+          <h2 id="dc-mayor" class="m-0 text-base font-extrabold">Libro Mayor de Xubio</h2>
+          @if (d.archivos.mayor; as a) {
+            <p class="m-0 text-sm"><b>{{ d.movimientos.length }} movimientos</b> del {{ d.fecha_desde }} al {{ d.fecha_hasta }}.<br /><span class="mf-tenue">Traído el {{ a.cargado | date: 'dd/MM/yyyy HH:mm' }}</span></p>
+          } @else { <p class="mf-sub m-0">Se trae solo cuando cargás los papeles de trabajo. El bot lee y no cambia nada en Xubio.</p> }
+          @if (credencial() === false) {
+            <p class="mf-ayuda m-0">Falta la cuenta de Xubio: cargala en <a routerLink="/configuracion/credenciales">Credenciales</a>.</p>
+          } @else if (d.archivos.papel) {
+            <button type="button" class="mf-btn w-full" [class.mf-btn-suave]="d.archivos.mayor" [disabled]="bloqueado()" (click)="bajarMayor()">
+              <app-icono nombre="refrescar" [tamano]="16" /> {{ trayendo() ? 'Trayendo…' : d.archivos.mayor ? 'Traer de nuevo' : 'Traer ahora' }}</button>
+            @if (proceso.corriendo() && !trayendo()) { <p class="mf-sub m-0">Hay otro bot trabajando: cuando termine, tocá el botón.</p> }
+          }
+        </section>
+
+        @if (d.listo) {
+          <section class="mf-panel flex flex-col gap-3" aria-labelledby="dc-listo" data-tour="dc-listo">
+            <h2 id="dc-listo" class="m-0 text-base font-extrabold">Listo · {{ d.periodo_nombre }}</h2>
+            <a class="mf-btn w-full" [href]="enlace('actualizado')" download><app-icono nombre="descargar" [tamano]="16" /> Papeles completos</a>
+            <p class="mf-sub m-0">Se completan las filas {{ d.papel?.filas?.join(' y ') }} ({{ d.papel?.etiqueta }}) de «{{ d.papel?.hoja }}». Lo demás queda igual.</p>
+            <a class="text-sm" [href]="enlace('papel')" download>Bajar el original</a>
+          </section>
+        }
+      </aside>
+    </div>
+    } @else if (!error().length) { <section class="mf-panel"><app-esqueleto [cantidad]="6" /></section> }
+
+    <section class="mf-panel mt-4" aria-labelledby="dc-hist" data-tour="dc-historial">
+      <div class="mf-panel-titulo"><h2 id="dc-hist">Historial</h2><span class="mf-sub">Los meses cargados, para seguirlos o volver a bajar el Excel.</span></div>
+      @if (!historial().length) {
+        <p class="mf-vacio m-0">Todavía no cargaste ningún mes.</p>
+      } @else {
+        <div class="mf-scroll">
+          <table class="mf-tabla">
+            <thead><tr><th>Mes</th><th>Cargado</th><th class="num">Total</th><th>Asiento</th><th>Compensaciones</th><th><span class="sr-only">Acciones</span></th></tr></thead>
+            <tbody>
+              @for (h of historial(); track h.periodo) {
+                <tr [class.mf-fila-activa]="h.periodo === datos()?.periodo">
+                  <td class="font-semibold whitespace-nowrap">{{ h.periodo_nombre }}</td>
+                  <td class="whitespace-nowrap">{{ h.cargado | date: 'dd/MM/yyyy HH:mm' }}</td>
+                  <td class="num">@if (h.con_mayor) { {{ h.total | number: '1.2-2' }} } @else { — }</td>
+                  <td>@if (h.asiento) { <span class="mf-badge mf-badge-ok">Hecho</span> } @else { <span class="mf-badge mf-badge-tenue">Pendiente</span> }</td>
+                  <td>@if (h.problemas) { <span class="mf-badge mf-badge-aviso">Para revisar</span> }
+                    @else if (!h.con_mayor) { <span class="mf-badge mf-badge-tenue">Falta el Libro Mayor</span> }
+                    @else { <span [class]="'mf-badge ' + (h.bancos && h.hechas === h.bancos ? 'mf-badge-ok' : 'mf-badge-tenue')">{{ h.hechas }} de {{ h.bancos }}</span> }</td>
+                  <td class="num whitespace-nowrap"><button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="retomar(h.periodo)">Abrir</button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
 
     <app-confirm-modal [(abierto)]="confirmarSacar" [titulo]="'¿Sacar el registro de ' + aSacar() + '?'" textoConfirmar="Sacar registro" [peligro]="true" (confirmado)="sacar()">
       Se borra solo lo anotado acá. <b>En ARCA no cambia nada</b>: si la compensación se hizo, sigue hecha.
@@ -291,11 +371,13 @@ export class DebitoCredito implements OnDestroy {
 
   // Por defecto, el mes pasado: es el que se liquida.
   private readonly pasado = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
-  protected readonly mes = signal(this.pasado.getMonth() + 1);
-  protected readonly anio = signal(this.pasado.getFullYear());
+  protected readonly mes = signal(ultimoMes?.mes ?? this.pasado.getMonth() + 1);
+  protected readonly anio = signal(ultimoMes?.anio ?? this.pasado.getFullYear());
   private readonly periodo = computed(() => `${this.anio()}-${String(this.mes()).padStart(2, '0')}`);
 
   protected readonly datos = signal<Resumen | null>(null);
+  protected readonly historial = signal<MesCargado[]>([]);
+  protected readonly encima = signal(false);
   protected readonly error = signal<string[]>([]);
   protected readonly ocupado = signal(false);
   protected readonly empresa = signal('');
@@ -312,12 +394,30 @@ export class DebitoCredito implements OnDestroy {
   /** Como lo pide ARCA: 20261100. */
   protected readonly periodoArca = computed(() => this.periodo().replace('-', '') + '00');
   protected readonly procesoXubio = computed(() => {
-    const p = this.proceso.actual();
-    return p?.titulo === `Libro Mayor de Xubio ${this.periodo()}` ? p : null;
+    const p = this.proceso.de('debito-credito');
+    return p?.titulo.endsWith(this.periodo()) ? p : null;
+  });
+  protected readonly trayendo = computed(() => this.procesoXubio()?.estado === 'corriendo');
+  /** No se cambian los archivos con compensaciones hechas ni mientras el bot los está trayendo. */
+  protected readonly bloqueado = computed(() => this.ocupado() || this.hayHechas() || this.proceso.corriendo());
+
+  /** Cómo va el mes, de punta a punta. */
+  protected readonly estado = computed<{ nombre: string; como: 'hecho' | 'mal' | 'falta'; detalle?: string }[]>(() => {
+    const d = this.datos();
+    if (!d) return [];
+    const r = d.asiento?.revision?.respuesta;
+    const hechas = d.compensaciones.filter((x) => x.hecha).length;
+    return [
+      { nombre: 'Papeles de trabajo', como: d.archivos.papel ? 'hecho' : 'falta' },
+      { nombre: 'Libro Mayor de Xubio', como: d.archivos.mayor ? 'hecho' : 'falta', detalle: this.trayendo() ? 'Trayéndolo ahora…' : '' },
+      { nombre: 'Importes por banco', como: d.listo ? 'hecho' : d.problemas.length ? 'mal' : 'falta', detalle: d.problemas.length ? 'Hay algo para resolver' : '' },
+      { nombre: 'Asiento en Xubio', como: r === 'si' ? 'hecho' : r === 'no' ? 'mal' : 'falta', detalle: r === 'no' ? 'Todavía queda saldo' : '' },
+      { nombre: 'Compensaciones en ARCA', como: this.todoHecho() ? 'hecho' : 'falta', detalle: d.compensaciones.length ? `${hechas} de ${d.compensaciones.length} bancos` : '' },
+    ];
   });
 
   private readonly dejar = this.proceso.escuchar((p) => {
-    if (p.titulo.startsWith('Libro Mayor de Xubio')) void this.traer();
+    if (p.seccion === 'debito-credito') void this.traer();
   });
 
   constructor() {
@@ -346,16 +446,29 @@ export class DebitoCredito implements OnDestroy {
 
   protected cambiarAnio(evento: Event): void {
     const anio = +(evento.target as HTMLInputElement).value;
-    if (anio < 2020 || anio > 2100) return;
+    if (anio >= 2020 && anio <= 2100) this.abrir(this.mes(), anio);
+  }
+
+  protected retomar(periodo: string): void {
+    const [anio, mes] = periodo.split('-').map(Number);
+    this.abrir(mes, anio);
+    document.querySelector('app-encabezado')?.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  protected abrir(mes: number, anio: number): void {
+    ultimoMes = { mes, anio };
+    this.mes.set(mes);
     this.anio.set(anio);
+    this.datos.set(null);
+    this.error.set([]);
+    this.anticipo = {};
+    this.numero = {};
     void this.traer();
   }
 
   protected async traer(): Promise<void> {
     const periodo = this.periodo();
-    this.datos.set(null);
-    this.anticipo = {};
-    this.numero = {};
+    void this.listar();
     try {
       const d = await this.api.get<Resumen>(`debito-credito/${periodo}`);
       if (periodo === this.periodo()) this.datos.set(d);
@@ -364,8 +477,29 @@ export class DebitoCredito implements OnDestroy {
     }
   }
 
-  protected elegir(cual: Cual, evento: Event): void {
-    this.conArchivo(evento, (f) => this.hacer(`archivos/${cual}`, f, { nombre: f.name }, 'Archivo cargado'));
+  protected elegirPapel(evento: Event): void {
+    this.conArchivo(evento, (f) => this.subirPapel(f));
+  }
+
+  protected soltar(evento: DragEvent): void {
+    evento.preventDefault();
+    this.encima.set(false);
+    const f = evento.dataTransfer?.files[0];
+    if (f && !this.bloqueado()) void this.subirPapel(f);
+  }
+
+  /** Con los papeles cargados, el Libro Mayor se trae solo. */
+  private async subirPapel(f: File): Promise<void> {
+    const listo = await this.hacer('archivos/papel', f, { nombre: f.name }, 'Papeles de trabajo cargados');
+    if (listo && this.credencial()) await this.bajarMayor();
+  }
+
+  private async listar(): Promise<void> {
+    try {
+      this.historial.set(await this.api.get<MesCargado[]>('debito-credito'));
+    } catch {
+      /* el error de conexión ya lo muestra la página */
+    }
   }
 
   protected subirComprobante(banco: string, evento: Event): void {
@@ -403,26 +537,29 @@ export class DebitoCredito implements OnDestroy {
     this.toast.ok('Copiado', texto);
   }
 
-  private conArchivo(evento: Event, hacer: (f: File) => Promise<void>): void {
+  private conArchivo(evento: Event, hacer: (f: File) => Promise<unknown>): void {
     const entrada = evento.target as HTMLInputElement;
     const f = entrada.files?.[0];
     if (f) void hacer(f);
     entrada.value = '';
   }
 
-  private hacer(ruta: string, cuerpo: unknown, params: Record<string, string> = {}, listo = ''): Promise<void> {
+  private hacer(ruta: string, cuerpo: unknown, params: Record<string, string> = {}, listo = ''): Promise<boolean> {
     return this.intentar(() => this.api.put<Resumen>(`debito-credito/${this.periodo()}/${ruta}`, cuerpo, params), listo);
   }
 
-  private async intentar(pedido: () => Promise<Resumen>, listo = ''): Promise<void> {
+  private async intentar(pedido: () => Promise<Resumen>, listo = ''): Promise<boolean> {
     this.error.set([]);
     this.ocupado.set(true);
     try {
       const d = await pedido();
       if (d.periodo === this.periodo()) this.datos.set(d);
       if (listo) this.toast.ok(listo, d.periodo_nombre);
+      void this.listar();
+      return true;
     } catch (e) {
       this.error.set(explicar(e));
+      return false;
     } finally {
       this.ocupado.set(false);
     }

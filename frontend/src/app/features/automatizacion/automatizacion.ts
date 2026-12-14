@@ -11,6 +11,7 @@ import { Encabezado } from '../../shared/components/encabezado';
 import { Esqueleto } from '../../shared/components/esqueleto';
 import { Etapas } from '../../shared/components/etapas';
 import { Icono } from '../../shared/components/icono';
+import { PasosProceso } from '../../shared/components/pasos-proceso';
 import { Vacio } from '../../shared/components/vacio';
 import { EnEarciba, Evidencia, Proceso, nombrePeriodo } from '../../shared/models/modelos';
 
@@ -28,7 +29,7 @@ const ESTADOS: Record<Proceso['estado'], { texto: string; clase: string }> = {
  * importar y presentar no están habilitados y la presentación la hace siempre una persona.
  */
 @Component({
-  imports: [Alerta, CurrencyPipe, DatePipe, Encabezado, Esqueleto, Etapas, Icono, RouterLink, Vacio],
+  imports: [Alerta, CurrencyPipe, DatePipe, Encabezado, Esqueleto, Etapas, Icono, PasosProceso, RouterLink, Vacio],
   styles: `
     .au-estado { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
     .au-dato { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--color-borde); border-radius: 10px; background: #fff; }
@@ -119,10 +120,8 @@ const ESTADOS: Record<Proceso['estado'], { texto: string; clase: string }> = {
           @if (errores(p).length) { <app-alerta nivel="error" [mensajes]="errores(p)" /> }
 
           <details [open]="p.estado === 'corriendo' || !p.etapas?.length">
-            <summary class="cursor-pointer text-sm font-semibold">Registro de acciones ({{ p.registro.length }})</summary>
-            <ol class="pr-registro mt-2" aria-label="Registro de acciones" aria-live="polite">
-              @for (l of p.registro; track $index) { <li [attr.data-nivel]="l.nivel"><time>{{ l.hora }}</time>{{ l.texto }}</li> }
-            </ol>
+            <summary class="cursor-pointer text-sm font-semibold">Paso a paso</summary>
+            <div class="mt-3"><app-pasos-proceso [proceso]="p" /></div>
           </details>
         } @else if (proceso.actual() === null && proceso.consultado()) {
           <h2 id="t-ejecucion" class="sr-only">Ejecución</h2>

@@ -9,13 +9,14 @@ import { Alerta } from '../../shared/components/alerta';
 import { Esqueleto } from '../../shared/components/esqueleto';
 import { Etapas } from '../../shared/components/etapas';
 import { Icono } from '../../shared/components/icono';
+import { PasosProceso } from '../../shared/components/pasos-proceso';
 import { Vacio } from '../../shared/components/vacio';
 import { Evidencia, Proceso, Salida, nombrePeriodo } from '../../shared/models/modelos';
 import { ESTADOS_EJECUCION, duracion } from './formato';
 
 /** Una ejecución: etapas, archivos generados, hallazgos, evidencias y el registro completo. */
 @Component({
-  imports: [Alerta, DatePipe, DecimalPipe, Esqueleto, Etapas, Icono, RouterLink, Vacio],
+  imports: [Alerta, DatePipe, DecimalPipe, Esqueleto, Etapas, Icono, PasosProceso, RouterLink, Vacio],
   styles: `
     .de-grilla { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
     @media (max-width: 1100px) { .de-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -93,10 +94,8 @@ import { ESTADOS_EJECUCION, duracion } from './formato';
       </div>
 
       <section class="mf-panel flex flex-col gap-2" aria-labelledby="t-reg">
-        <h2 id="t-reg" class="m-0 text-lg font-bold">Registro completo</h2>
-        <ol class="pr-registro !max-h-[28rem]" aria-label="Registro de la ejecución">
-          @for (l of p.registro; track $index) { <li [attr.data-nivel]="l.nivel"><time>{{ l.hora }}</time>{{ l.texto }}</li> }
-        </ol>
+        <h2 id="t-reg" class="m-0 text-lg font-bold">Paso a paso</h2>
+        <app-pasos-proceso [proceso]="p" />
       </section>
     } @else if (noExiste()) {
       <section class="mf-panel"><app-vacio titulo="No se encontró esa ejecución" texto="Puede que se haya borrado la carpeta de datos." icono="historial" accion="Volver al historial" ruta="/historial" /></section>

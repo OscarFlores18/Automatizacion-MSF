@@ -1,13 +1,13 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import Swal from 'sweetalert2';
 import { Api, explicar } from '../../core/services/api';
 import { ConfiguracionService } from '../../core/services/arciba.service';
 import { ProcesoService } from '../../core/services/proceso.service';
 import { ToastService } from '../../core/services/toast.service';
 import { Alerta } from '../../shared/components/alerta';
+import { AvanceBot } from '../../shared/components/avance-bot';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Icono } from '../../shared/components/icono';
 import { Plegable } from '../../shared/components/plegable';
@@ -107,7 +107,7 @@ const MAXIMO_VISIBLE = 500;
  * «Subir a ARBA» abre el recorrido hasta año y mes y frena: no sube nada.
  */
 @Component({
-  imports: [Alerta, CuitPipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable, RouterLink],
+  imports: [Alerta, AvanceBot, CuitPipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable],
   styles: `
     .pc-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
     @media (max-width: 1100px) { .pc-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -122,10 +122,6 @@ const MAXIMO_VISIBLE = 500;
     @media (max-width: 760px) { .pc-dos { grid-template-columns: minmax(0, 1fr); } }
     .pc-cargado { display: flex; min-height: 64px; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-borde, #dbe3ee); border-radius: 10px; background: #fff; }
     .pc-excel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-borde, #dbe3ee); border-radius: 10px; background: #fafbfd; }
-    .pc-registro { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; display: flex; flex-direction: column; gap: 3px; }
-    .pc-registro li.ok { color: var(--color-ok-texto, #11683a); }
-    .pc-registro li.aviso { color: var(--color-aviso-texto); font-weight: 600; }
-    .pc-registro li.error { color: var(--color-error-texto); font-weight: 600; }
     .pc-cifras { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
     @media (max-width: 700px) { .pc-cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .pc-cifra { padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel-alt); }
@@ -501,26 +497,7 @@ const MAXIMO_VISIBLE = 500;
           </section>
         }
 
-        @if (procesoArba(); as p) {
-          <section class="mf-panel flex flex-col gap-2" aria-labelledby="p-bot" aria-live="polite">
-            <div class="flex items-center justify-between gap-2">
-              <h2 id="p-bot" class="m-0 text-base font-bold">Bot de ARBA</h2>
-              @switch (p.estado) {
-                @case ('corriendo') { <span class="mf-badge mf-badge-acento">{{ p.paso || 'Corriendo' }}</span> }
-                @case ('terminado') { <span class="mf-badge mf-badge-ok">Frenó en el formulario</span> }
-                @case ('error') { <span class="mf-badge mf-badge-error">Frenó</span> }
-                @default { <span class="mf-badge mf-badge-tenue">{{ p.estado }}</span> }
-              }
-            </div>
-            <ul class="pc-registro">
-              @for (l of p.registro.slice(-8); track $index) { <li [class]="l.nivel">{{ l.texto }}</li> }
-            </ul>
-            @if (p.estado === 'corriendo') {
-              <button type="button" class="mf-btn mf-btn-suave mf-btn-chico self-start" (click)="proceso.cancelar()">Cancelar</button>
-            }
-            <a class="text-sm" routerLink="/automatizacion">Ver capturas y registro completo</a>
-          </section>
-        }
+        @if (procesoArba(); as p) { <app-avance-bot [proceso]="p" nombre="Bot de ARBA" alTerminar="Llegó al formulario y frenó" /> }
       </aside>
     </div>
 
@@ -561,10 +538,7 @@ export class Percepciones {
   protected readonly excel = signal<File | null>(null);
   /** El TXT es el de SAP (82 posiciones, con alícuota). */
   protected readonly sap = computed(() => this.revision()?.largo === 82);
-  protected readonly procesoArba = computed(() => {
-    const p = this.proceso.actual();
-    return p && p.titulo.startsWith('Recorrido en ARBA · percepciones') ? p : null;
-  });
+  protected readonly procesoArba = computed(() => this.proceso.de('percepciones'));
   protected readonly revision = signal<Revision | null>(null);
   protected readonly hecho = signal<Hecho | null>(null);
   protected readonly generados = signal<Generado[]>([]);

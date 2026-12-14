@@ -1,12 +1,12 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { Api, explicar } from '../../core/services/api';
 import { ConfiguracionService } from '../../core/services/arciba.service';
 import { ProcesoService } from '../../core/services/proceso.service';
 import { ToastService } from '../../core/services/toast.service';
 import { Alerta } from '../../shared/components/alerta';
+import { AvanceBot } from '../../shared/components/avance-bot';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Icono } from '../../shared/components/icono';
 import { Plegable } from '../../shared/components/plegable';
@@ -75,7 +75,7 @@ const LLEGO = 'El bot llegó al formulario y frenó';
  * frena. No crea, no sube ni modifica nada en ARBA. Abajo queda el historial para retomar.
  */
 @Component({
-  imports: [Alerta, CuitPipe, DatePipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable, RouterLink],
+  imports: [Alerta, AvanceBot, CuitPipe, DatePipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable],
   styles: `
     .rt-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
     @media (max-width: 1100px) { .rt-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -112,10 +112,6 @@ const LLEGO = 'El bot llegó al formulario y frenó';
     .rt-nombre { padding: 8px 10px; border-radius: 6px; background: var(--color-panel-alt); font-size: 0.82rem; word-break: break-all; }
     .rt-archivos { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
     .rt-archivos a { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; }
-    .rt-registro { display: flex; flex-direction: column; gap: 4px; max-height: 220px; margin: 0; padding: 0; overflow-y: auto; list-style: none; font-size: 0.8rem; }
-    .rt-registro .aviso { color: var(--color-aviso-texto); font-weight: 700; }
-    .rt-registro .error { color: var(--color-error-texto); font-weight: 700; }
-    .rt-registro .ok { color: var(--color-ok-texto); }
   `,
   template: `
     <app-encabezado titulo="ARBA Retenciones" bajada="Por quincena: del 1 al 15 y del 16 a fin de mes. Del TXT salen el Excel, el TXT con el nombre de ARBA y el ZIP para cargar por lote." />
@@ -291,26 +287,7 @@ const LLEGO = 'El bot llegó al formulario y frenó';
           </section>
         }
 
-        @if (procesoArba(); as p) {
-          <section class="mf-panel flex flex-col gap-2" aria-labelledby="t-bot" aria-live="polite">
-            <div class="flex items-center justify-between gap-2">
-              <h2 id="t-bot" class="m-0 text-base font-bold">Bot de ARBA</h2>
-              @switch (p.estado) {
-                @case ('corriendo') { <span class="mf-badge mf-badge-acento">{{ p.paso || 'Corriendo' }}</span> }
-                @case ('terminado') { <span class="mf-badge mf-badge-ok">Terminado</span> }
-                @case ('error') { <span class="mf-badge mf-badge-error">Frenó</span> }
-                @default { <span class="mf-badge mf-badge-tenue">{{ p.estado }}</span> }
-              }
-            </div>
-            <ul class="rt-registro">
-              @for (l of p.registro.slice(-8); track $index) { <li [class]="l.nivel">{{ l.texto }}</li> }
-            </ul>
-            @if (p.estado === 'corriendo') {
-              <button type="button" class="mf-btn mf-btn-suave mf-btn-chico self-start" (click)="proceso.cancelar()">Cancelar</button>
-            }
-            <a class="text-sm" routerLink="/automatizacion">Ver capturas y registro completo</a>
-          </section>
-        }
+        @if (procesoArba(); as p) { <app-avance-bot [proceso]="p" nombre="Bot de ARBA" alTerminar="Llegó al formulario y frenó" /> }
       </aside>
     </div>
 
@@ -394,10 +371,7 @@ export class Retenciones {
   protected readonly generando = signal(false);
   protected readonly encima = signal(false);
   protected readonly cuitAgente = signal('');
-  protected readonly procesoArba = computed(() => {
-    const p = this.proceso.actual();
-    return p && p.titulo.startsWith('Recorrido en ARBA') ? p : null;
-  });
+  protected readonly procesoArba = computed(() => this.proceso.de('retenciones'));
   private readonly hoy = new Date();
   protected readonly mes = signal(this.hoy.getDate() > 15 ? this.hoy.getMonth() + 1 : this.hoy.getMonth() || 12);
   protected readonly anio = signal(this.hoy.getDate() > 15 || this.hoy.getMonth() ? this.hoy.getFullYear() : this.hoy.getFullYear() - 1);

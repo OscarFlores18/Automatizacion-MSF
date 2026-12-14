@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Api } from './api';
-import { Proceso } from '../../shared/models/modelos';
+import { Proceso, SeccionProceso } from '../../shared/models/modelos';
 
 /**
  * El proceso en segundo plano (uno a la vez en toda la app). Mientras corre se
@@ -51,16 +51,22 @@ export class ProcesoService {
     this.programar();
   }
 
+  /** El proceso actual, solo si es de esa sección: lo de una no se muestra en otra. */
+  de(seccion: SeccionProceso): Proceso | null {
+    const p = this.actual();
+    return p?.seccion === seccion ? p : null;
+  }
+
   async cancelar(): Promise<void> {
     this.actual.set(await this.api.post<Proceso | null>('proceso/cancelar'));
   }
 
-  /** Devuelve cómo dejar de escuchar. */
   /** Empieza a seguir el proceso que se acaba de lanzar desde otra parte (por ejemplo, el bot de e-ARCIBA). */
   seguir(): void {
     void this.consultar();
   }
 
+  /** Devuelve cómo dejar de escuchar. */
   escuchar(fn: (p: Proceso) => void): () => void {
     this.alTerminar.add(fn);
     return () => this.alTerminar.delete(fn);

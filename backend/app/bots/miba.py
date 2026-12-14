@@ -223,5 +223,5 @@ def probar_ingreso(p: Proceso) -> dict:
         carpeta = navegador.guardar_captura(pagina, "despues-del-ingreso")
         titulo = pagina.title()
         p.anotar(f"Llegó a «{titulo}» ({pagina.url.split('?')[0]}).", "ok")
-        p.anotar(f"Captura guardada en {carpeta}.")
+        p.anotar("Se guardó una captura de la pantalla.")
     return {"pagina": titulo, "captura": str(carpeta)}

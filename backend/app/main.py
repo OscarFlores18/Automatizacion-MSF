@@ -269,7 +269,7 @@ def recorrer_arba(periodo: str = Query(pattern=r"^\d{7}$")):
     retenciones.validar_periodo(periodo)
     if not cuenta.leer("arba"):
         raise servicio.ErrorDeUso("Falta la credencial de ARBA: cargala en Configuración.")
-    return procesos.iniciar(procesos.GENERAL, arba.titulo(periodo), lambda p: arba.recorrer(p, periodo)).a_dict()
+    return procesos.iniciar(procesos.GENERAL, arba.titulo(periodo), lambda p: arba.recorrer(p, periodo), "retenciones").a_dict()
 
 
 @app.post("/api/bots/arba/percepciones", status_code=202)
@@ -282,7 +282,7 @@ def recorrer_arba_percepciones(periodo: str = Query(pattern=r"^\d{7}$")):
     if not cuenta.leer("arba"):
         raise servicio.ErrorDeUso("Falta la credencial de ARBA: cargala en Configuración.")
     return procesos.iniciar(procesos.GENERAL, arba.titulo_percepciones(periodo),
-                            lambda p: arba.recorrer_percepciones(p, periodo)).a_dict()
+                            lambda p: arba.recorrer_percepciones(p, periodo), "percepciones").a_dict()
 
 
 # --- Débito y Crédito (Xubio + ARCA) -----------------------------------------------------------
@@ -302,13 +302,20 @@ class Compensacion(BaseModel):
     numero: str = Field(min_length=1, max_length=60)
 
 
+@app.get("/api/debito-credito")
+def listar_debito_credito():
+    """Los meses cargados, del más nuevo al más viejo."""
+    return debito_credito.historial()
+
+
 @app.get("/api/debito-credito/{periodo}")
 def ver_debito_credito(periodo: str):
     return debito_credito.resumen(periodo)
 
 
 @app.put("/api/debito-credito/{periodo}/archivos/{cual}")
-async def subir_debito_credito(periodo: str, cual: Literal["mayor", "papel"], nombre: str, request: Request):
+async def subir_debito_credito(periodo: str, cual: Literal["papel"], nombre: str, request: Request):
+    """Los papeles de trabajo. El Libro Mayor no se sube: lo trae el bot de Xubio."""
     contenido = await request.body()
     return await run_in_threadpool(debito_credito.cargar, periodo, cual, nombre, contenido)
 
@@ -357,7 +364,7 @@ def bajar_mayor_xubio(periodo: str):
         raise servicio.ErrorDeUso("Ya hay compensaciones registradas: no se puede cambiar el Libro Mayor.")
     if not cuenta.leer("xubio"):
         raise servicio.ErrorDeUso("Falta la credencial de Xubio: cargala en Credenciales.")
-    return procesos.iniciar(procesos.GENERAL, f"{xubio.TITULO} {periodo}", lambda p: xubio.bajar_mayor(p, periodo)).a_dict()
+    return procesos.iniciar(procesos.GENERAL, f"{xubio.TITULO} {periodo}", lambda p: xubio.bajar_mayor(p, periodo), "debito-credito").a_dict()
 
 
 @app.get("/api/bots/arba/recorridos")
@@ -817,24 +824,23 @@ def cargar_en_earciba(periodo_id: str, datos: CargaEarciba, s: BD):
     return procesos.iniciar(periodo_id, "Cargar el TXT final en e-ARCIBA", trabajo).a_dict()
 
 
-class ConsultaEarciba(CargaEarciba):
+class ConsultaEarciba(BaseModel):
     aunque_haya_ddjj: bool = False  # la persona confirmó agregar otra DDJJ en un período que ya tiene una
 
 
 @app.post("/api/periodos/{periodo_id}/earciba/consultar-cuit", status_code=202)
 def consultar_cuit_en_earciba(periodo_id: str, datos: ConsultaEarciba, s: BD):
     """El bot busca en AGIP los CUIT que figuran como 1 y los corrige. Al final elimina la carga de
-    Retenciones/Percepciones que hizo para consultar. Con ensayo, entra y no toca nada."""
+    Retenciones/Percepciones que hizo para consultar."""
     from .bots import earciba_consulta
 
     if not cuenta.leer("agip"):
         raise servicio.ErrorDeUso("Falta la cuenta miBA de AGIP: cargala en Configuración.")
     cuits = [{"documento": v["documento"], "razon_social": v["razon_social"]} for v in servicio.depurar(s, periodo_id)["a_verificar"]]
-    if not cuits and not datos.ensayo:
+    if not cuits:
         raise servicio.ErrorDeUso("No hay CUIT con categoría 1 para buscar en AGIP.")
-    titulo = "Ensayo de consulta de CUIT en e-ARCIBA" if datos.ensayo else "Consulta de CUIT en e-ARCIBA"
-    trabajo = lambda p: earciba_consulta.consultar(p, periodo_id, cuits, datos.ensayo, datos.aunque_haya_ddjj)  # noqa: E731
-    return procesos.iniciar(periodo_id, titulo, trabajo).a_dict()
+    trabajo = lambda p: earciba_consulta.consultar(p, periodo_id, cuits, datos.aunque_haya_ddjj)  # noqa: E731
+    return procesos.iniciar(periodo_id, "Consulta de CUIT en e-ARCIBA", trabajo).a_dict()
 
 
 @app.get("/api/periodos/{periodo_id}/txt")

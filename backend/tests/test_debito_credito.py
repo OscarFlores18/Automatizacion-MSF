@@ -4,6 +4,8 @@ from io import BytesIO
 
 import pytest
 from app import debito_credito as dc
+from app.mayor import MayorInvalido
+from app.servicio import ErrorDeUso
 from openpyxl import Workbook, load_workbook
 
 URL = "/api/debito-credito/2026-11"
@@ -62,7 +64,22 @@ def papel(meses=("oct-26", "nov-26", "dic-26"), **celdas) -> bytes:
     return _bytes(libro)
 
 
+class _Respuesta:
+    def __init__(self, status_code, cuerpo):
+        self.status_code, self.cuerpo, self.text = status_code, cuerpo, str(cuerpo)
+
+    def json(self):
+        return self.cuerpo
+
+
 def subir(api, cual, contenido):
+    if cual == "mayor":  # no se sube desde la página: lo carga el bot
+        try:
+            return _Respuesta(200, dc.cargar("2026-11", "mayor", "mayor.xlsx", contenido, origen="Bot de Xubio"))
+        except ErrorDeUso as e:
+            return _Respuesta(409, {"detail": str(e)})
+        except MayorInvalido as e:
+            return _Respuesta(422, {"detail": str(e)})
     return api.put(f"{URL}/archivos/{cual}", params={"nombre": f"{cual}.xlsx"}, content=contenido)
 
 
@@ -159,6 +176,22 @@ def test_archivos_que_no_son(api):
     assert api.get("/api/debito-credito/2026-13").status_code == 409
 
 
+def test_el_libro_mayor_no_se_sube_a_mano(api):
+    assert api.put(f"{URL}/archivos/mayor", params={"nombre": "m.xlsx"}, content=mayor()).status_code == 422
+
+
+def test_historial_de_meses(api):
+    assert api.get("/api/debito-credito").json() == []
+    subir(api, "papel", papel())
+    r = api.get("/api/debito-credito").json()
+    assert [(m["periodo"], m["listo"], m["con_mayor"]) for m in r] == [("2026-11", False, False)]
+    subir(api, "mayor", mayor())
+    api.put(f"{URL}/asiento", json={"respuesta": "si"})
+    api.put(f"{URL}/compensaciones/BBVA", json={"anticipo": "9", "numero": "123"})
+    m = api.get("/api/debito-credito").json()[0]
+    assert (m["listo"], m["total"], m["asiento"], m["bancos"], m["hechas"]) == (True, 1320.75, True, 2, 1)
+
+
 def test_el_bot_pide_la_credencial_y_no_confunde_cuentas(api):
     r = api.post(f"{URL}/bot/mayor")
     assert r.status_code == 409 and "credencial de Xubio" in r.json()["detail"]
@@ -230,6 +263,6 @@ def test_si_la_pantalla_no_es_la_esperada_frena_con_captura(api, monkeypatch):
     from app.bots.seguro import Frenado
 
     xubio = _xubio_falso(monkeypatch, "<a href='#'>Libro Mayor</a>")
-    with pytest.raises(Frenado, match="cargarlo"):
+    with pytest.raises(Frenado, match="captura"):
         xubio.bajar_mayor(procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t"), "2026-11")
     assert not api.get(URL).json()["archivos"]

@@ -310,7 +310,7 @@ def _nombres(ddjj: list[dict]) -> str:
     return ", ".join(d["nombre"] for d in ddjj) or "ninguna DDJJ"
 
 
-def consultar(p: Proceso, periodo_id: str, cuits: list[dict], ensayo: bool, aunque_haya_ddjj: bool = False) -> dict:
+def consultar(p: Proceso, periodo_id: str, cuits: list[dict], aunque_haya_ddjj: bool = False) -> dict:
     """``cuits``: [{documento, razon_social}] de los 1 sin verificar.
 
     ``aunque_haya_ddjj``: la persona confirmó que, si el período ya tiene una DDJJ presentada, se
@@ -340,20 +340,16 @@ def consultar(p: Proceso, periodo_id: str, cuits: list[dict], ensayo: bool, aunq
                           "agregar otra. El bot no la toca: fijate si es tuya o si quedó de una consulta anterior, y en ese caso eliminala a mano.")
         if antes:
             ya = f"{YA_HAY_DDJJ} presentada de {periodo_id} en e-ARCIBA ({_nombres(antes)})."
-            if not aunque_haya_ddjj and not ensayo:
+            if not aunque_haya_ddjj:
                 raise Frenado(f"{ya} Para consultar, el bot agrega otra dentro del mismo período (queda como rectificativa) "
                               "y al final elimina solo esa. Confirmalo con «Consultar igual».")
             p.anotar(ya, "aviso")
         p.avance(PASOS[4], 5, total)
-        boton = _boton_nueva(pagina)
+        _boton_nueva(pagina)
         # Sin «Eliminar» no se podría limpiar después: se controla antes de agregar nada.
         if not pagina.evaluate(_HAY_ELIMINAR, {}):
             raise Frenado("El bot frenó: no encontré «Eliminar» en el árbol de e-ARCIBA. No se agregó nada.")
         navegador.guardar_captura(pagina, "earciba-consulta-inicio")
-        if ensayo:
-            p.anotar(f"Ensayo: encontré «{boton['texto']}» y «Eliminar». En {nombre_mes} hay: {_nombres(antes)}. No se agregó nada.", "ok")
-            p.anotar(f"Con la consulta de verdad agregaría una DDJJ, buscaría {len(cuits)} CUIT y al final eliminaría solo esa DDJJ.")
-            return {"ensayo": True, "cuits": len(cuits), "ddjj_del_mes": [d["nombre"] for d in antes]}
 
         # Desde acá puede haber una DDJJ nueva: se elimina SIEMPRE al final.
         nueva, corregidos, sin_resolver, quedo = None, [], [], False
@@ -418,4 +414,4 @@ def consultar(p: Proceso, periodo_id: str, cuits: list[dict], ensayo: bool, aunq
                 except Exception:  # noqa: BLE001 - puede que el navegador ya esté cerrado
                     pass
         p.anotar(f"Listo: {len(corregidos)} corregidos y {len(sin_resolver)} sin resolver. La DDJJ no se presentó.", "ok")
-        return {"estado": "con_pendientes" if quedo else "terminado", "ensayo": False, "ddjj": nueva["nombre"], "corregidos": corregidos, "sin_resolver": sin_resolver}
+        return {"estado": "con_pendientes" if quedo else "terminado", "ddjj": nueva["nombre"], "corregidos": corregidos, "sin_resolver": sin_resolver}

@@ -59,6 +59,15 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     { objetivo: 'bots', titulo: 'Bots', texto: 'Solo leen: prueban el ingreso o consultan e-ARCIBA. No importan ni presentan nada.' },
     { objetivo: 'evidencias', titulo: 'Evidencias', texto: 'Las capturas que guardó el navegador. Tocá una para verla grande.' },
   ],
+  'debito-credito': [
+    { objetivo: '', titulo: 'Débito y Crédito', texto: 'De los papeles de trabajo salen los importes por banco, el asiento de Xubio y las compensaciones de ARCA.' },
+    { objetivo: 'dc-mes', titulo: 'El mes', texto: 'Elegilo primero. Abajo ves qué está hecho y qué falta.' },
+    { objetivo: 'dc-papeles', titulo: 'Papeles de trabajo', texto: 'Cargá tu Excel acá. Con eso el bot entra a Xubio y trae el Libro Mayor solo.', puntos: ['Tu Excel no se modifica: se completa una copia.', 'El bot en Xubio solo lee.'] },
+    { objetivo: 'dc-mayor', titulo: 'Libro Mayor', texto: 'Si algo falló o cambió en Xubio, desde acá lo traés de nuevo.' },
+    { objetivo: 'dc-asiento', titulo: 'El asiento', texto: 'Qué poner en cada lugar de Xubio. Lo cargás y guardás vos.' },
+    { objetivo: 'dc-arca', titulo: 'ARCA', texto: 'El importe de cada banco para copiar. Cuando lo confirmás en ARCA, anotalo acá.' },
+    { objetivo: 'dc-historial', titulo: 'Historial', texto: 'Todos los meses cargados, para seguirlos o volver a bajar el Excel.' },
+  ],
   hallazgos: [
     { objetivo: '', titulo: 'Hallazgos', texto: 'Todos los errores y avisos del período, con lo que conviene hacer con cada uno.' },
     { objetivo: 'filtros', titulo: 'Filtros', texto: 'Por gravedad, tipo, archivo o buscando un CUIT o comprobante.', puntos: ['Error: impide generar el TXT.', 'Aviso: para revisar antes de presentar.'] },

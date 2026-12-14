@@ -1,6 +1,7 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ProcesoService } from '../../core/services/proceso.service';
+import { AvanceBot } from '../../shared/components/avance-bot';
 import { ConfirmModal } from '../../shared/components/confirm-modal';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 import { ArcibaService } from './arciba.service';
@@ -12,7 +13,7 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
  *  Si el período ya tiene una DDJJ, pregunta antes de agregar otra (queda como rectificativa). */
 @Component({
   selector: 'app-arciba-consulta-agip',
-  imports: [ConfirmModal, CuitPipe, DecimalPipe],
+  imports: [AvanceBot, ConfirmModal, CuitPipe, DecimalPipe],
   styles: `
     .ca-grilla { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 16px; }
     @media (max-width: 860px) { .ca-grilla { grid-template-columns: 1fr; } }
@@ -25,19 +26,10 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
     ol.ca-pasos li.actual::before { background: var(--color-marino); color: #fff; }
     ol.ca-pasos li.fallo::before { content: '!'; background: #c53030; color: #fff; }
     ol.ca-pasos li.importante { font-weight: 700; }
-    .ca-pantalla { border: 1px solid #c8ced8; border-radius: 8px; overflow: hidden; background: #fff; }
-    .ca-barra { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #1b2f57; color: #fff; font-size: 0.8rem; }
-    .ca-barra i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, 0.35); }
-    .ca-cuerpo { padding: 14px; display: grid; gap: 8px; min-height: 120px; align-content: start; }
     .ca-reglas { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px; font-size: 0.8rem; }
     .ca-reglas div { padding: 6px 8px; border-radius: 6px; background: #f4f6f9; }
-    .ca-registro { max-height: 220px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; background: #0f1a2b; color: #d6e2f3; font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; }
-    .ca-registro .aviso { color: #ffd38a; }
-    .ca-registro .error { color: #ff9b9b; }
-    .ca-registro .ok { color: #9fe3b6; }
     .ar-aviso { padding: 10px 12px; border-radius: 8px; border-left: 4px solid var(--color-aviso, #d97706); background: #fff8eb; font-size: 0.86rem; }
-    .ca-barra-avance { height: 6px; border-radius: 3px; background: #e5e9f0; overflow: hidden; }
-    .ca-barra-avance div { height: 100%; background: var(--color-marino); transition: width 0.3s ease; }
+    .ca-cifras { display: flex; flex-wrap: wrap; gap: 8px; }
   `,
   template: `
     <section class="mf-panel" aria-labelledby="t-ca">
@@ -59,35 +51,30 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
         </ol>
 
         <div class="grid gap-3 content-start">
-          <div class="ca-pantalla" aria-live="polite">
-            <div class="ca-barra"><i></i><i></i><i></i><span>e-ARCIBA · {{ proceso_()?.paso || 'sin abrir' }}</span></div>
-            <div class="ca-cuerpo">
-              @if (proceso_(); as p) {
-                @if (enCuit()) {
-                  <p class="m-0"><b>{{ p.paso }}</b></p>
-                  <div class="ca-barra-avance" aria-hidden="true"><div [style.width.%]="avanceCuit()"></div></div>
-                }
-                @if (ultima(); as l) { <p class="m-0" [class.mf-tenue]="l.nivel === 'info'">{{ l.texto }}</p> }
-                @if (!corriendo()) {
-                  <p class="m-0"><b>{{ estados[p.estado] ?? p.estado }}.</b>
-                    @if (p.resultado.corregidos) { {{ p.resultado.corregidos.length | number }} corregidos · {{ p.resultado.sin_resolver?.length ?? 0 | number }} sin resolver. }</p>
-                }
-              } @else {
-                <p class="m-0 mf-tenue">Tocá «Buscar en AGIP» y acá vas a ver qué está haciendo el bot, paso por paso y CUIT por CUIT.</p>
+          @if (proceso_(); as p) {
+            <app-avance-bot [proceso]="p" nombre="Bot de AGIP">
+              @if (!corriendo() && p.resultado.corregidos) {
+                <p class="ca-cifras m-0"><span class="mf-badge mf-badge-ok">{{ p.resultado.corregidos.length | number }} corregidos</span>
+                  @if (p.resultado.sin_resolver?.length; as n) { <span class="mf-badge mf-badge-aviso">{{ n | number }} sin resolver</span> }</p>
               }
-              <div class="ca-reglas">
-                <div><b>IB</b> → queda 1, código = Nro. inscrip. IB a 11 cifras (101567004 → 00101567004)</div>
-                <div><b>CM o RS</b> → pasa a 2, código = su CUIT</div>
-                <div><b>No inscripto</b> → pasa a 4, código = 00000000000</div>
-              </div>
-            </div>
-          </div>
+            </app-avance-bot>
+          } @else {
+            <p class="m-0 mf-tenue">Tocá «Buscar en AGIP» y acá vas a ver cómo va, CUIT por CUIT.</p>
+          }
 
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" class="mf-btn" [disabled]="!cuits() || proceso.corriendo() || lanzando()" (click)="confirmar.set(true)">Buscar en AGIP</button>
-            <button type="button" class="mf-btn mf-btn-suave" [disabled]="proceso.corriendo() || lanzando()" (click)="lanzar(true)">Ensayo (entra y no toca nada)</button>
-            @if (corriendo()) { <button type="button" class="mf-btn mf-btn-suave" (click)="proceso.cancelar()">Detener (igual elimina la DDJJ que agregó)</button> }
+            @if (corriendo()) { <span class="mf-sub">Si lo cancelás, igual elimina la DDJJ que agregó.</span> }
           </div>
+
+          <details>
+            <summary class="cursor-pointer text-sm font-semibold">Qué cambia según lo que encuentre</summary>
+            <div class="ca-reglas mt-2">
+              <div><b>Figura IB</b> → queda en 1, con su número de inscripción</div>
+              <div><b>Figura CM o RS</b> → pasa a 2, con su CUIT</div>
+              <div><b>No inscripto</b> → pasa a 4, con ceros</div>
+            </div>
+          </details>
 
           @if (yaHayDdjj(); as aviso) {
             <div class="ar-aviso" role="alert">
@@ -100,8 +87,6 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
           }
 
           @if (proceso_(); as p) {
-            <pre class="ca-registro" aria-label="Registro del bot">@for (l of p.registro.slice(-40); track $index) {<span [class]="l.nivel">{{ l.hora.slice(11, 19) }}  {{ l.texto }}</span>
-}</pre>
             @if (p.resultado.sin_resolver?.length) {
               <div>
                 <p class="m-0 mb-1 font-bold">Sin resolver ({{ p.resultado.sin_resolver!.length }}): quedan pendientes, no se cambiaron</p>
@@ -118,12 +103,12 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
       </div>
     </section>
 
-    <app-confirm-modal [(abierto)]="confirmar" titulo="¿Buscar los CUIT en AGIP?" textoConfirmar="Buscar en AGIP" (confirmado)="lanzar(false)">
+    <app-confirm-modal [(abierto)]="confirmar" titulo="¿Buscar los CUIT en AGIP?" textoConfirmar="Buscar en AGIP" (confirmado)="lanzar()">
       El bot va a agregar una DDJJ de {{ mes() }} con carga manual en e-ARCIBA, buscar {{ cuits() | number }} CUIT y corregir lo que encuentre.
       Al terminar elimina esa DDJJ nueva. No presenta nada.
     </app-confirm-modal>
 
-    <app-confirm-modal [(abierto)]="confirmarIgual" titulo="¿Consultar igual?" textoConfirmar="Consultar igual" (confirmado)="lanzar(false, true)">
+    <app-confirm-modal [(abierto)]="confirmarIgual" titulo="¿Consultar igual?" textoConfirmar="Consultar igual" (confirmado)="lanzar(true)">
       {{ mes() }} ya tiene una DDJJ en e-ARCIBA. El bot va a agregar otra dentro del mismo período (queda como rectificativa), buscar
       {{ cuits() | number }} CUIT y al final eliminar solo esa DDJJ nueva. La Original no se toca.
     </app-confirm-modal>
@@ -135,9 +120,6 @@ export class ConsultaAgipArciba {
   protected readonly confirmar = signal(false);
   protected readonly confirmarIgual = signal(false);
   protected readonly lanzando = signal(false);
-  protected readonly estados: Record<string, string> = {
-    corriendo: 'En curso', terminado: 'Terminado', con_pendientes: 'Terminado con pendientes', error: 'Frenó', cancelado: 'Detenido', cortado: 'Cortado',
-  };
   protected readonly cuits = computed(() => this.s.datos()?.a_verificar.length ?? 0);
   protected readonly mes = computed(() => {
     const [anio, mes] = (this.s.periodo.id() ?? '-').split('-');
@@ -165,11 +147,6 @@ export class ConsultaAgipArciba {
     if (p.estado === 'terminado' || p.estado === 'con_pendientes') return this.pasos().length;
     return Math.max(0, p.actual - 1);
   });
-  protected readonly enCuit = computed(() => this.corriendo() && /de los 1:/.test(this.proceso_()?.paso ?? ''));
-  protected readonly avanceCuit = computed(() => {
-    const m = (this.proceso_()?.paso ?? '').match(/(\d+) de (\d+)/);
-    return m ? (100 * Number(m[1])) / Number(m[2]) : 0;
-  });
   /** El bot frenó porque el período ya tiene una DDJJ: se pregunta si consultar igual. */
   protected readonly yaHayDdjj = computed(() => {
     const p = this.proceso_();
@@ -177,7 +154,6 @@ export class ConsultaAgipArciba {
     const l = [...p.registro].reverse().find((x) => x.nivel === 'error');
     return l && l.texto.startsWith('Ya hay una DDJJ') ? l.texto.split(' Para consultar')[0] : null;
   });
-  protected readonly ultima = computed(() => this.proceso_()?.registro.at(-1) ?? null);
 
   constructor() {
     // Cuando el bot termina, se vuelve a pedir todo: el TXT final ya tiene las correcciones.
@@ -189,9 +165,9 @@ export class ConsultaAgipArciba {
     });
   }
 
-  protected async lanzar(ensayo: boolean, aunqueHayaDdjj = false) {
+  protected async lanzar(aunqueHayaDdjj = false) {
     this.lanzando.set(true);
-    if (await this.s.consultarAgip(ensayo, aunqueHayaDdjj)) this.proceso.seguir();
+    if (await this.s.consultarAgip(aunqueHayaDdjj)) this.proceso.seguir();
     this.lanzando.set(false);
   }
 }
