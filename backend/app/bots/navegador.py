@@ -7,6 +7,7 @@ otra y no hay que iniciar sesión cada vez. Con ARCIBA_BOT_OCULTO=1 corre sin ve
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from contextlib import contextmanager
@@ -18,12 +19,18 @@ from ..servicio import ErrorDeUso
 
 PERFIL = DATOS / "navegador"
 CAPTURAS = DATOS / "bots"
+log = logging.getLogger("arciba.bots")
 
 
 def oculto() -> bool:
     from .. import ajustes
 
     return os.environ.get("ARCIBA_BOT_OCULTO") == "1" or bool(ajustes.leer().get("navegador_oculto"))
+
+
+def cerrado(e: Exception) -> bool:
+    """Si la falla es porque cerraron la ventana (y no porque el sitio cortó la conexión)."""
+    return "has been closed" in str(e)
 
 
 @contextmanager
@@ -41,6 +48,11 @@ def abrir():
         contexto.set_default_timeout(30_000)
         try:
             yield contexto.pages[0] if contexto.pages else contexto.new_page()
+        except Error as e:  # lo que ningún paso supo explicar: al menos se dice qué tipo de falla fue
+            log.exception("Falló el navegador del bot")
+            if cerrado(e):
+                raise ErrorDeUso("Se cerró la ventana de Chrome del bot antes de terminar. No la cierres mientras trabaja.") from e
+            raise ErrorDeUso("La página dejó de responder o cambió mientras el bot trabajaba. Probá de nuevo en unos minutos.") from e
         finally:
             contexto.close()
 

@@ -1,4 +1,4 @@
-"""Credenciales de los sitios en los que entran los bots (AGIP, ARBA, ARCA).
+"""Credenciales de los sitios en los que entran los bots (AGIP, ARBA, ARCA, Xubio).
 
 SAP no está: el TXT de San Fernando llega por mail y se carga en la página.
 
@@ -41,7 +41,8 @@ SISTEMAS: dict[str, Sistema] = {
     "agip": Sistema("AGIP / e-ARCIBA", CUIL_O_CORREO,
                     "Cuenta miBA. Para consultar la situación de los CUIT y subir el TXT a e-ARCIBA."),
     "arba": Sistema("ARBA", "CUIT", "CUIT y CIT. Para dejar lista la DDJJ quincenal de retenciones (actividad 6)."),
-    "arca": Sistema("ARCA", "CUIT", "Todavía no la usa ningún proceso."),
+    "arca": Sistema("ARCA", "CUIT", "La de ESBA Florida, para las compensaciones de Débito y Crédito. Todavía no la usa ningún bot."),
+    "xubio": Sistema("Xubio", "Correo electrónico", "Para bajar el Libro Mayor de Débito y Crédito (solo lee)."),
 }
 
 
@@ -91,6 +92,8 @@ def guardar(sistema: str, usuario: str, clave: str) -> dict:
         usuario = usuario.strip().lower()
         if not _CORREO.match(usuario):
             raise CuentaInvalida("El correo no es válido.")
+    elif datos.usuario != CUIL_O_CORREO:
+        raise CuentaInvalida("Poné el correo con el que entrás a Xubio.")
     else:
         usuario = arciba.solo_digitos(usuario)
         if not arciba.cuit_valido(usuario):

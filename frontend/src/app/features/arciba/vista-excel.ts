@@ -4,6 +4,7 @@ import { explicar } from '../../core/services/api';
 import { Icono } from '../../shared/components/icono';
 import { CeldaExcel, LibroExcel, PasoRevision, VistaExcel } from '../../shared/models/modelos';
 import { ArcibaService } from './arciba.service';
+import { AYUDA_LINEA, ESTILOS_LINEA, TITULO_LINEA, tieneLinea } from './columna-linea';
 
 const LEYENDA: Record<string, { texto: string; fondo: string }> = {
   amarillo: { texto: 'Amarillo: se neutraliza', fondo: '#FFF2CC' },
@@ -17,7 +18,7 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
 @Component({
   selector: 'app-arciba-vista-excel',
   imports: [DecimalPipe, Icono],
-  styles: `
+  styles: [`
     :host { display: inline-flex; }
     .vx-iconos { display: inline-flex; gap: 4px; }
     .vx-icono { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--color-borde); border-radius: 9px; background: #fff; color: var(--color-acento-texto, #1b4f8f); cursor: pointer; }
@@ -40,7 +41,7 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
     .vx-leyenda span { display: inline-flex; align-items: center; gap: 6px; }
     .vx-leyenda i { width: 14px; height: 14px; border: 1px solid rgba(0, 0, 0, 0.15); border-radius: 3px; }
     .vx-cargando { padding: 24px; color: var(--color-tenue); }
-  `,
+  `, ESTILOS_LINEA],
   template: `
     <span class="vx-iconos">
       <button type="button" class="vx-icono" (click)="abrir()" [title]="'Ver el ' + titulo().toLowerCase() + ': ' + detalle()" aria-label="Vista previa del Excel de este paso">
@@ -70,10 +71,13 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
           <div class="vx-hoja" [attr.aria-busy]="cargando()">
             @if (vista(); as v) {
               <table>
-                <thead><tr><th class="n"></th>@for (l of v.letras; track l) { <th>{{ l }}</th> }</tr></thead>
+                <thead><tr><th class="n"></th>@for (l of v.letras; track l) { <th [class.linea]="$first && conLinea()">{{ l }}</th> }</tr></thead>
                 <tbody>
-                  @for (f of v.filas; track f.n) {
-                    <tr><td class="n">{{ f.n }}</td>@for (c of f.celdas; track $index) { <td [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> }</tr>
+                  @for (f of v.filas; track f.n; let primera = $first) {
+                    <tr><td class="n">{{ f.n }}</td>@for (c of f.celdas; track $index) {
+                      @if (primera && $first && conLinea()) { <td class="linea" [style]="estilo(c)" [title]="ayudaLinea">{{ tituloLinea }}</td> }
+                      @else { <td [class.linea]="$first && conLinea()" [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> }
+                    }</tr>
                   }
                 </tbody>
               </table>
@@ -104,6 +108,9 @@ export class VistaExcelArciba {
   protected readonly libro = signal<LibroExcel | null>(null);
   protected readonly hojas = computed(() => this.libro()?.hojas.map((h) => h.hoja) ?? []);
   protected readonly vista = computed(() => this.libro()?.hojas[this.hoja()] ?? null);
+  protected readonly tituloLinea = TITULO_LINEA;
+  protected readonly ayudaLinea = AYUDA_LINEA;
+  protected readonly conLinea = computed(() => tieneLinea(this.vista()));
   protected readonly cargando = signal(false);
   protected readonly error = signal('');
 

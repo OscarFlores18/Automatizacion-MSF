@@ -8,7 +8,8 @@ import { ArcibaService } from './arciba.service';
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 /** El bot que busca en AGIP, CUIT por CUIT, qué es cada 1 y lo corrige. Muestra el procedimiento en vivo.
- *  Al final elimina la carga de Retenciones/Percepciones que hizo para consultar. */
+ *  Al final elimina la DDJJ que agregó para consultar (nunca otra).
+ *  Si el período ya tiene una DDJJ, pregunta antes de agregar otra (queda como rectificativa). */
 @Component({
   selector: 'app-arciba-consulta-agip',
   imports: [ConfirmModal, CuitPipe, DecimalPipe],
@@ -34,6 +35,7 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
     .ca-registro .aviso { color: #ffd38a; }
     .ca-registro .error { color: #ff9b9b; }
     .ca-registro .ok { color: #9fe3b6; }
+    .ar-aviso { padding: 10px 12px; border-radius: 8px; border-left: 4px solid var(--color-aviso, #d97706); background: #fff8eb; font-size: 0.86rem; }
     .ca-barra-avance { height: 6px; border-radius: 3px; background: #e5e9f0; overflow: hidden; }
     .ca-barra-avance div { height: 100%; background: var(--color-marino); transition: width 0.3s ease; }
   `,
@@ -43,9 +45,10 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
         <h2 id="t-ca">Buscar en AGIP con el bot</h2>
         <span class="mf-sub">{{ cuits() | number }} CUIT con categoría 1 sin verificar</span>
       </div>
-      <p class="mf-ayuda m-0 mb-3">El bot entra a e-ARCIBA, agrega una DDJJ de {{ mes() }} con carga manual, busca cada CUIT en «Detalle del período»,
-        lee «Ing. Brutos» y corrige la categoría y el código. <b>Al terminar elimina Retenciones/Percepciones</b> (lo que agregó para consultar),
-        aunque algo falle en el medio. Nunca presenta la DDJJ. Lo que no pueda leer queda sin resolver: no inventa.</p>
+      <p class="mf-ayuda m-0 mb-3">El bot entra a e-ARCIBA, agrega una DDJJ de {{ mes() }} con carga manual (si el mes ya tiene una, queda como
+        rectificativa), busca cada CUIT en «Cargar retención/percepción», lee «Ing. brutos» y corrige la categoría y el código.
+        <b>Al terminar elimina esa DDJJ nueva</b>, aunque algo falle en el medio, y comprueba que haya quedado todo como antes.
+        La Original y lo ya presentado (✓) no se tocan nunca. Nunca presenta la DDJJ. Lo que no pueda leer queda sin resolver: no inventa.</p>
 
       <div class="ca-grilla">
         <ol class="ca-pasos" aria-label="Procedimiento del bot">
@@ -83,8 +86,18 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" class="mf-btn" [disabled]="!cuits() || proceso.corriendo() || lanzando()" (click)="confirmar.set(true)">Buscar en AGIP</button>
             <button type="button" class="mf-btn mf-btn-suave" [disabled]="proceso.corriendo() || lanzando()" (click)="lanzar(true)">Ensayo (entra y no toca nada)</button>
-            @if (corriendo()) { <button type="button" class="mf-btn mf-btn-suave" (click)="proceso.cancelar()">Detener (igual elimina Retenciones/Percepciones)</button> }
+            @if (corriendo()) { <button type="button" class="mf-btn mf-btn-suave" (click)="proceso.cancelar()">Detener (igual elimina la DDJJ que agregó)</button> }
           </div>
+
+          @if (yaHayDdjj(); as aviso) {
+            <div class="ar-aviso" role="alert">
+              <p class="m-0"><b>{{ aviso }}</b></p>
+              <p class="m-0 mt-1">Para consultar igual, el bot agrega otra DDJJ dentro de {{ mes() }} (e-ARCIBA la crea como rectificativa, como cuando
+                se hace a mano), busca los CUIT ahí y al final elimina <b>solo esa DDJJ nueva</b>.
+                La Original y lo ya presentado no se tocan. No presenta nada.</p>
+              <button type="button" class="mf-btn mt-2" [disabled]="proceso.corriendo() || lanzando()" (click)="confirmarIgual.set(true)">Consultar igual</button>
+            </div>
+          }
 
           @if (proceso_(); as p) {
             <pre class="ca-registro" aria-label="Registro del bot">@for (l of p.registro.slice(-40); track $index) {<span [class]="l.nivel">{{ l.hora.slice(11, 19) }}  {{ l.texto }}</span>
@@ -107,7 +120,12 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
 
     <app-confirm-modal [(abierto)]="confirmar" titulo="¿Buscar los CUIT en AGIP?" textoConfirmar="Buscar en AGIP" (confirmado)="lanzar(false)">
       El bot va a agregar una DDJJ de {{ mes() }} con carga manual en e-ARCIBA, buscar {{ cuits() | number }} CUIT y corregir lo que encuentre.
-      Al terminar elimina Retenciones/Percepciones. No presenta nada.
+      Al terminar elimina esa DDJJ nueva. No presenta nada.
+    </app-confirm-modal>
+
+    <app-confirm-modal [(abierto)]="confirmarIgual" titulo="¿Consultar igual?" textoConfirmar="Consultar igual" (confirmado)="lanzar(false, true)">
+      {{ mes() }} ya tiene una DDJJ en e-ARCIBA. El bot va a agregar otra dentro del mismo período (queda como rectificativa), buscar
+      {{ cuits() | number }} CUIT y al final eliminar solo esa DDJJ nueva. La Original no se toca.
     </app-confirm-modal>
   `,
 })
@@ -115,6 +133,7 @@ export class ConsultaAgipArciba {
   protected readonly s = inject(ArcibaService);
   protected readonly proceso = inject(ProcesoService);
   protected readonly confirmar = signal(false);
+  protected readonly confirmarIgual = signal(false);
   protected readonly lanzando = signal(false);
   protected readonly estados: Record<string, string> = {
     corriendo: 'En curso', terminado: 'Terminado', con_pendientes: 'Terminado con pendientes', error: 'Frenó', cancelado: 'Detenido', cortado: 'Cortado',
@@ -128,9 +147,9 @@ export class ConsultaAgipArciba {
     const [anio, mes] = (this.s.periodo.id() ?? '-').split('-');
     return [
       'Abrir Chrome', 'Ingresar e iniciar sesión', 'Seleccionar Materiales San Fernando', 'Entrar a e-ARCIBA',
-      `Agregar DDJJ: año ${anio}, mes ${MESES[Number(mes) - 1] ?? mes}, carga manual, Guardar`,
-      'Retenciones/Percepciones → Detalle del período → CUIT', 'Buscar cada CUIT de los 1 y corregir',
-      'Eliminar Retenciones/Percepciones (al lado de Agregar)',
+      `Nueva DDJJ: año ${anio}, mes ${MESES[Number(mes) - 1] ?? mes}, carga manual, Guardar`,
+      'DDJJ nueva → Retenciones/percepciones → Cargar retención/percepción', 'Buscar cada CUIT de los 1 y corregir',
+      'Eliminar la DDJJ que se agregó para consultar',
     ];
   });
   /** El proceso del bot de consulta de este período (el último que corrió). */
@@ -151,6 +170,13 @@ export class ConsultaAgipArciba {
     const m = (this.proceso_()?.paso ?? '').match(/(\d+) de (\d+)/);
     return m ? (100 * Number(m[1])) / Number(m[2]) : 0;
   });
+  /** El bot frenó porque el período ya tiene una DDJJ: se pregunta si consultar igual. */
+  protected readonly yaHayDdjj = computed(() => {
+    const p = this.proceso_();
+    if (p?.estado !== 'error') return null;
+    const l = [...p.registro].reverse().find((x) => x.nivel === 'error');
+    return l && l.texto.startsWith('Ya hay una DDJJ') ? l.texto.split(' Para consultar')[0] : null;
+  });
   protected readonly ultima = computed(() => this.proceso_()?.registro.at(-1) ?? null);
 
   constructor() {
@@ -163,9 +189,9 @@ export class ConsultaAgipArciba {
     });
   }
 
-  protected async lanzar(ensayo: boolean) {
+  protected async lanzar(ensayo: boolean, aunqueHayaDdjj = false) {
     this.lanzando.set(true);
-    if (await this.s.consultarAgip(ensayo)) this.proceso.seguir();
+    if (await this.s.consultarAgip(ensayo, aunqueHayaDdjj)) this.proceso.seguir();
     this.lanzando.set(false);
   }
 }

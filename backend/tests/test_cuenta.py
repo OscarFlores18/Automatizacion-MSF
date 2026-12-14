@@ -8,7 +8,7 @@ def agip(api):
 
 def test_sin_credenciales(api):
     lista = api.get("/api/credenciales").json()
-    assert [c["sistema"] for c in lista] == ["agip", "arba", "arca"]
+    assert [c["sistema"] for c in lista] == ["agip", "arba", "arca", "xubio"]
     assert all(c["usuario"] is None and not c["tiene_clave"] for c in lista)
     assert cuenta.leer() is None
 
@@ -72,7 +72,7 @@ def test_borrar(api, llavero):
 def test_ajustes(api):
     base = {"pausa_agip_s": 3.0, "representado": "MATERIALES SAN FERNANDO", "navegador_oculto": False, "comparar_earciba": True, "cuit_agente_arba": "30709250538",
             "alicuotas_percepcion_arba": percepciones.ALICUOTAS_POR_DEFECTO, "columnas_mayor": {},
-            "cliente_descuento_nc": "SUDAMERICANA"}
+            "cliente_descuento_nc": "SUDAMERICANA", "empresa_debito_credito": "ESBA FLORIDA S.A."}
     assert api.get("/api/ajustes").json() == base
     assert api.put("/api/ajustes", json={"pausa_agip_s": 5}).json() == base | {"pausa_agip_s": 5.0}
     assert api.put("/api/ajustes", json={"representado": "  Empresa   SA "}).json()["representado"] == "Empresa SA"

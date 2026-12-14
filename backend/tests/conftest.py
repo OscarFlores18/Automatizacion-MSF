@@ -52,10 +52,11 @@ def api():
     (ajustes.DATOS / "representados.json").unlink(missing_ok=True)
     import shutil
 
-    from app import percepciones, retenciones
+    from app import debito_credito, percepciones, retenciones
 
     shutil.rmtree(retenciones.CARPETA, ignore_errors=True)
     shutil.rmtree(percepciones.CARPETA, ignore_errors=True)
+    shutil.rmtree(debito_credito.CARPETA, ignore_errors=True)
     servicio._cache.clear()
     shutil.rmtree(servicio.DATOS / "salidas", ignore_errors=True)
     shutil.rmtree(servicio.DATOS / "originales", ignore_errors=True)

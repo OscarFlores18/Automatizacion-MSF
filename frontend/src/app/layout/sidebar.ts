@@ -33,7 +33,7 @@ const SECCIONES: Seccion[] = [
   },
   { ruta: '/retenciones', nombre: 'ARBA Retenciones', icono: 'planilla', ayuda: 'ARBA · retenciones quincenales: Excel, TXT y ZIP' },
   { ruta: '/percepciones', nombre: 'ARBA Percepciones', icono: 'planilla', ayuda: 'ARBA · percepciones (actividad 7): alícuotas, TXT y ZIP con hash' },
-  { ruta: '/debito-credito', nombre: 'Débito y Crédito', icono: 'conciliacion', ayuda: 'Próximamente · ARCA, ESBA Florida', proximamente: true },
+  { ruta: '/debito-credito', nombre: 'Débito y Crédito', icono: 'conciliacion', ayuda: 'Xubio y ARCA, ESBA Florida · importes por banco, asiento y compensaciones' },
   { ruta: '/configuracion/credenciales', nombre: 'Credenciales', icono: 'llave', ayuda: 'Las cuentas con las que entran los bots' },
 ];
 

@@ -127,6 +127,8 @@ export interface Evidencia {
 }
 
 export interface Ajustes {
+  /** Débito y Crédito: la empresa en Xubio y ARCA. */
+  empresa_debito_credito: string;
   pausa_agip_s: number;
   representado: string;
   navegador_oculto: boolean;
@@ -192,9 +194,9 @@ export interface EnEarciba {
 }
 
 export interface Credencial {
-  sistema: 'agip' | 'arba' | 'arca';
+  sistema: 'agip' | 'arba' | 'arca' | 'xubio';
   nombre: string;
-  etiqueta_usuario: 'CUIT' | 'Usuario';
+  etiqueta_usuario: string;
   uso: string;
   usuario: string | null;
   tiene_clave: boolean;

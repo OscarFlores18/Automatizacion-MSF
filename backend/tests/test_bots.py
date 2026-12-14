@@ -21,8 +21,8 @@ MENU = """<h1>Portal del Contribuyente</h1><select id="cuit_representado" name="
   <option value="20000000001">PERSONA DE PRUEBA [20-00000000-1]</option>
   <option value="30000000015">EMPRESA DE PRUEBA SA [30-00000001-5]</option></select>
   <button>Presentar DDJJ</button>
-  <a class="learn-more" href="#"><h5 class="titulo_servicio">Gestion-AR Agtes. de Recaudacion</h5><p>DDJJ a computar en e-Arciba</p></a>
-  <a class="learn-more" href="/eArciba/#declaraciones-juradas"><h5 class="titulo_servicio">e-Arciba</h5></a>"""
+  <div id="aplicaciones"><a class="learn-more" href="#"><h5 class="titulo_servicio">Gestion-AR Agtes. de Recaudacion</h5><p>DDJJ a computar en e-Arciba</p></a>
+  <a class="learn-more" href="/eArciba/#declaraciones-juradas" onclick="void(30000000015)"><h5 class="titulo_servicio">e-Arciba</h5></a></div>"""
 
 # Un e-ARCIBA de mentira: solo el store «Ddjjs» que lee el bot (y un botón que no debe tocar).
 DDJJ = [
@@ -40,6 +40,8 @@ window.Ext = {data: {StoreManager: {lookup: () => ({isLoading: () => false, getC
 
 class MibaFalso(BaseHTTPRequestHandler):
     captcha = False
+    caidas: dict = {}  # {ruta: cuántas veces contesta 500 antes de andar}
+    ingresos = 0
 
     def _html(self, cuerpo, codigo=200):
         self.send_response(codigo)
@@ -48,6 +50,9 @@ class MibaFalso(BaseHTTPRequestHandler):
         self.wfile.write(f"<html><head><title>Prueba</title></head><body>{cuerpo}</body></html>".encode())
 
     def do_GET(self):
+        if MibaFalso.caidas.get(self.path, 0) > 0:
+            MibaFalso.caidas[self.path] -= 1
+            return self._html("Error", 500)
         if self.path == "/login":
             extra = "<iframe title='reCAPTCHA' src='about:blank'></iframe>" if MibaFalso.captcha else ""
             return self._html(LOGIN.format(error="", extra=extra))
@@ -58,6 +63,7 @@ class MibaFalso(BaseHTTPRequestHandler):
         return self._html(PORTAL)
 
     def do_POST(self):
+        MibaFalso.ingresos += 1
         datos = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         if datos.get("u") == [USUARIO] and datos.get("c") == [CLAVE]:
             self.send_response(303)
@@ -82,7 +88,8 @@ def miba(monkeypatch):
     monkeypatch.setattr(modulo, "LOGIN", "/login")
     monkeypatch.setattr(modulo, "ESPERA_PERSONA", 3)
     monkeypatch.setenv("ARCIBA_BOT_OCULTO", "1")
-    MibaFalso.captcha = False
+    monkeypatch.setattr(modulo, "PAUSA_REINTENTO", 0)
+    MibaFalso.captcha, MibaFalso.caidas, MibaFalso.ingresos = False, {}, 0
     procesos._actual = None
     yield modulo
     servidor.shutdown()
@@ -137,6 +144,37 @@ def test_clave_mal_frena_con_el_mensaje(api, miba):
     p = probar(api)
     assert p["estado"] == "error"
     assert "Usuario o contraseña incorrectos" in p["registro"][-1]["texto"]
+
+
+def test_si_agip_falla_reintenta_sin_repetir_la_clave(api, miba):
+    cuenta.guardar("agip", USUARIO, CLAVE)
+    api.put("/api/ajustes", json={"representado": "EMPRESA DE PRUEBA"})
+    MibaFalso.caidas = {"/": 2, "/menu_principal.php": 1}
+    p = probar(api)
+    assert p["estado"] == "terminado", p["registro"]
+    textos = " ".join(linea["texto"] for linea in p["registro"])
+    assert "Pruebo de nuevo (3 de 4)" in textos and "al elegir la empresa" in textos
+    assert MibaFalso.ingresos == 1
+
+
+def test_si_fallan_los_servicios_los_vuelve_a_pedir_sin_recargar(api, miba, monkeypatch):
+    cuenta.guardar("agip", USUARIO, CLAVE)
+    api.put("/api/ajustes", json={"representado": "EMPRESA DE PRUEBA"})
+    monkeypatch.setitem(globals(), "MENU", MENU + """<script>
+      const caja = document.querySelector('#aplicaciones'), bien = caja.innerHTML; let n = 0;
+      caja.innerHTML = '<a onclick="void(20000000001)">de la otra</a>';
+      document.querySelector('select').onchange = () => { caja.innerHTML = n++ ? bien : 'Ha ocurrido un error.'; };</script>""")
+    p = probar(api)
+    assert p["estado"] == "terminado", p["registro"]
+    assert "Pruebo de nuevo" not in " ".join(linea["texto"] for linea in p["registro"])
+
+
+def test_si_agip_no_se_recupera_lo_dice(api, miba):
+    cuenta.guardar("agip", USUARIO, CLAVE)
+    MibaFalso.caidas = {"/": 99}
+    p = probar(api)
+    assert p["estado"] == "error" and "AGIP no responde bien" in p["registro"][-1]["texto"]
+    assert MibaFalso.ingresos == 0
 
 
 def test_captcha_sin_ventana_frena(api, miba):

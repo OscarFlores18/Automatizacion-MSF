@@ -162,9 +162,9 @@ export class ArcibaService {
   }
 
   /** El bot busca en AGIP los CUIT de los 1. Con ensayo entra y no toca nada. */
-  async consultarAgip(ensayo: boolean): Promise<boolean> {
+  async consultarAgip(ensayo: boolean, aunqueHayaDdjj = false): Promise<boolean> {
     try {
-      await this.api.post(`${this.base}/earciba/consultar-cuit`, { ensayo });
+      await this.api.post(`${this.base}/earciba/consultar-cuit`, { ensayo, aunque_haya_ddjj: aunqueHayaDdjj });
       this.toast.info(ensayo ? 'Ensayo iniciado' : 'Búsqueda en AGIP iniciada', ensayo ? 'Entra a e-ARCIBA y frena antes de agregar la DDJJ.' : 'Seguí el procedimiento del bot en esta pantalla.');
       return true;
     } catch (e) {

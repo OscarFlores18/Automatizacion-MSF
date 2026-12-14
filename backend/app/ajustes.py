@@ -25,6 +25,8 @@ POR_DEFECTO = {
     # Cliente al que se le descuentan las notas de crédito que no aparecen en el Libro Mayor
     # (parte de la razón social o el CUIT).
     "cliente_descuento_nc": "SUDAMERICANA",
+    # Débito y Crédito: la empresa en Xubio y ARCA (no es Materiales San Fernando).
+    "empresa_debito_credito": "ESBA FLORIDA S.A.",
 }
 _candado = threading.Lock()
 

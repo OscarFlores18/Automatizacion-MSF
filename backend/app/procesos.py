@@ -12,9 +12,11 @@ import json
 import re
 import logging
 import threading
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from datetime import datetime
+from pathlib import Path
 
 from .db import DATOS
 
@@ -137,9 +139,12 @@ def _correr(p: Proceso, trabajo: Callable[[Proceso], dict | None]) -> None:
         estado, final = "cancelado", ("Cancelado. Lo que ya estaba hecho quedó guardado.", "aviso")
     except ErrorDeUso as e:
         estado, final = "error", (str(e), "error")
-    except Exception:
+    except Exception as e:
         log.exception("Falló el proceso %s", p.id)
-        estado, final = "error", ("Algo falló. Probá de nuevo y, si sigue, mirá la ventana del backend.", "error")
+        # Se anota el tipo de falla y en qué línea, nunca su texto: podría traer datos de la pantalla.
+        propias = [t for t in traceback.extract_tb(e.__traceback__) if "app" in Path(t.filename).parts]
+        donde = f"{Path(propias[-1].filename).name}:{propias[-1].lineno}" if propias else "?"
+        estado, final = "error", (f"Algo falló y el programa no lo esperaba ({type(e).__name__} en {donde}). Probá de nuevo y, si sigue, pasá este mensaje.", "error")
     # Primero se cierran las etapas y después cambia el estado: quien mire el proceso
     # nunca lo ve terminado con una etapa todavía «corriendo».
     _cortar_etapas(p.etapas, "error" if estado == "error" else "omitida")

@@ -8,7 +8,7 @@ import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 import { ToastService } from '../../core/services/toast.service';
 
 /** Siglas para el ícono de cada sitio. */
-const SIGLAS: Record<string, string> = { agip: 'AG', arba: 'AR', arca: 'AC' };
+const SIGLAS: Record<string, string> = { agip: 'AG', arba: 'AR', arca: 'AC', xubio: 'XU' };
 
 /**
  * Una credencial con la que entra un bot (AGIP, ARBA, ARCA), como fila de una lista.
@@ -71,7 +71,7 @@ const SIGLAS: Record<string, string> = { agip: 'AG', arba: 'AR', arca: 'AC' };
           <label class="mf-campo"><span>{{ c.etiqueta_usuario }}</span>
             <input class="mf-input" [class.mono]="c.etiqueta_usuario === 'CUIT'" name="usuario" autocomplete="off"
               [attr.inputmode]="c.etiqueta_usuario === 'CUIT' ? 'numeric' : null"
-              [placeholder]="c.etiqueta_usuario === 'CUIT' ? '30-12345678-9' : 'nombre@empresa.com o 20-12345678-9'" [(ngModel)]="usuario" required />
+              [placeholder]="c.etiqueta_usuario === 'CUIT' ? '30-12345678-9' : c.sistema === 'xubio' ? 'nombre@empresa.com' : 'nombre@empresa.com o 20-12345678-9'" [(ngModel)]="usuario" required />
           </label>
           <label class="mf-campo"><span>Clave</span>
             <input class="mf-input" name="clave" type="password" autocomplete="new-password" [(ngModel)]="clave" required />

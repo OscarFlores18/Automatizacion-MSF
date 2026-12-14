@@ -41,7 +41,7 @@ def test_el_bot_pide_la_cuenta_y_manda_los_cuit_de_los_1(api, monkeypatch):
     pedido = {}
 
     def iniciar(periodo, titulo, trabajo):
-        monkeypatch.setattr(earciba_consulta, "consultar", lambda p, per, cuits, ensayo: pedido.update(cuits=cuits, ensayo=ensayo))
+        monkeypatch.setattr(earciba_consulta, "consultar", lambda p, per, cuits, ensayo, aunque=False: pedido.update(cuits=cuits, ensayo=ensayo, aunque=aunque))
         trabajo(None)
         return procesos.Proceso(id="x", periodo=periodo, titulo=titulo)
 
@@ -50,60 +50,134 @@ def test_el_bot_pide_la_cuenta_y_manda_los_cuit_de_los_1(api, monkeypatch):
     assert [c["documento"] for c in pedido["cuits"]] == [CUIT_SIN_VERIFICAR] and pedido["ensayo"] is False
 
 
-def _sin_navegador(monkeypatch, leer_cuit):
-    """Reemplaza el navegador y las pantallas: queda el orden de lo que hace el bot."""
+E = earciba_consulta
+ORIGINAL = {"id": 101, "nombre": "Original", "estado": E.PRESENTADA}
+NUEVA = {"id": 104, "nombre": "Rectificativa 1", "estado": E.ABIERTA}
+CARTEL = "¿Está seguro que desea eliminar la DDJJ 2026-Octubre Rectificativa 1?"
+
+
+class Pagina:
+    """e-ARCIBA de mentira: contesta cada consulta y anota qué botones se aprietan."""
+
+    def __init__(self, ddjj=(ORIGINAL,), crea=True, leer=("IB", "101567004"), cartel=CARTEL, **seleccion):
+        self.ddjj, self.crea, self.leer, self.cartel_eliminar = list(ddjj), crea, leer, cartel
+        self.seleccion = {"id": 104, "estado": E.ABIERTA, "nombre": "Rectificativa 1", "anio": 2026, "mes": 10, "con_tilde": False, **seleccion}
+        self.cartel, self.hecho, self.mouse = None, [], self
+
+    def click(self, x, y):
+        self.hecho.append("abrir R/P")
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def locator(self, selector):
+        return selector
+
+    def apretar(self, cual):
+        self.hecho.append(cual)
+        if cual == "Guardar" and self.crea:
+            self.ddjj.append(NUEVA)
+        elif cual == "Eliminar":
+            self.cartel = {"texto": self.cartel_eliminar, "botones": [{"id": "Si", "texto": "Si"}, {"id": "No", "texto": "No"}]}
+        elif cual in ("Si", "No"):
+            self.cartel = None
+            if cual == "Si":
+                self.ddjj.remove(NUEVA)
+
+    def evaluate(self, script, a):
+        if script == E._DDJJ:
+            return list(self.ddjj)
+        if script == E._BOTON:
+            texto = {"btnAgrega": "Nueva DDJJ", "btnGraba": "Guardar", "btnDdjjEliminaTree": "Eliminar"}[a["selector"].split("#")[-1]]
+            return {"id": texto, "texto": texto, "disabled": False}
+        if script == E._COMPLETAR:
+            return {**a, "importacion": False, "agente": "1", "valido": True}
+        if script == E._CARTEL:
+            return self.cartel
+        if script == E._FILA_RP:
+            return {"x": 1, "y": 1}
+        if script == E._LEER_CUIT:
+            return {"fin": True, "ing_brutos": self.leer[0], "nro": self.leer[1]}
+        return self.seleccion if script == E._SELECCIONAR else True
+
+
+def _consultar(monkeypatch, pagina, cuits=1, ensayo=False, igual=True):
+    from contextlib import nullcontext
+
     from app.bots import earciba, miba, navegador, seguro
 
-    hecho = []
-
     monkeypatch.setattr(navegador, "guardar_captura", lambda pagina, nombre: None)
+    monkeypatch.setattr(navegador, "abrir", lambda: nullcontext(pagina))
     monkeypatch.setattr(miba, "ingresar", lambda pagina, p: None)
     monkeypatch.setattr(miba, "elegir_representado", lambda pagina, p: None)
     monkeypatch.setattr(earciba, "abrir", lambda pagina, p: None)
-    monkeypatch.setattr(earciba, "leer", lambda pagina: [])
-
-    class Pagina:
-        def locator(self, selector):
-            return selector
-
-        def wait_for_timeout(self, ms):
-            pass
-
-    monkeypatch.setattr(earciba_consulta, "_buscar", lambda pagina, patron, *a, **k: {"id": "b", "texto": "Agregar", "disabled": False})
-    monkeypatch.setattr(seguro, "clic", lambda el, permitido="", **k: hecho.append(f"clic {permitido}"))
-    monkeypatch.setattr(earciba_consulta, "_campo", lambda pagina, etiqueta, valor: hecho.append(f"campo {valor}"))
-    monkeypatch.setattr(earciba_consulta, "_clic", lambda pagina, patron, permitido: hecho.append(f"ir {patron.pattern[:12]}"))
-    monkeypatch.setattr(earciba_consulta, "_buscar_cuit", leer_cuit)
-    monkeypatch.setattr(earciba_consulta, "_eliminar_rp", lambda pagina, p: hecho.append("ELIMINAR R/P"))
-    monkeypatch.setattr(earciba_consulta, "PAUSA", 0)
-    monkeypatch.setattr(navegador, "abrir", lambda: _con(Pagina()))
-    return hecho
-
-
-def _con(valor):
-    from contextlib import nullcontext
-
-    return nullcontext(valor)
-
-
-def test_siempre_elimina_retenciones_percepciones_al_final(api, monkeypatch):
-    preparar(api)
+    monkeypatch.setattr(seguro, "clic", lambda el, *a, **k: pagina.apretar(el.lstrip("#")))
+    monkeypatch.setattr(E, "PAUSA", 0)
     p = procesos.Proceso(id="t", periodo="2026-10", titulo="prueba")
-    hecho = _sin_navegador(monkeypatch, lambda pagina, documento: ("IB", "101567004"))
-    r = earciba_consulta.consultar(p, "2026-10", [{"documento": CUIT_SIN_VERIFICAR, "razon_social": "X"}], False)
-    assert [c["en"] for c in r["corregidos"]] == ["IB"] and hecho[-1] == "ELIMINAR R/P"
-    assert "campo manual" in hecho  # tipo de carga de datos: Manual
-
-    # Aunque no pueda leer nada y frene, elimina igual.
-    hecho = _sin_navegador(monkeypatch, lambda pagina, documento: (None, None))
-    cuits = [{"documento": CUIT_SIN_VERIFICAR, "razon_social": "X"}] * 3
     try:
-        earciba_consulta.consultar(p, "2026-10", cuits, False)
-        raise AssertionError("tenía que frenar")
-    except earciba_consulta.Frenado:
-        pass
-    assert hecho[-1] == "ELIMINAR R/P"
+        r = E.consultar(p, "2026-10", [{"documento": CUIT_SIN_VERIFICAR, "razon_social": "X"}] * cuits, ensayo, igual)
+    except E.Frenado as e:
+        r = str(e)
+    return r, " ".join(x["texto"] for x in p.registro if x["nivel"] == "error")
 
-    # En el ensayo no agrega nada, así que no hay nada que eliminar.
-    hecho = _sin_navegador(monkeypatch, lambda pagina, documento: ("IB", "1"))
-    assert earciba_consulta.consultar(p, "2026-10", cuits, True)["ensayo"] and hecho == []
+
+def test_agrega_consulta_y_elimina_solo_la_ddjj_nueva(api, monkeypatch):
+    preparar(api)
+    pagina = Pagina()
+    r, errores = _consultar(monkeypatch, pagina)
+    assert r["estado"] == "terminado" and r["ddjj"] == "Rectificativa 1" and [c["en"] for c in r["corregidos"]] == ["IB"]
+    assert pagina.hecho == ["Nueva DDJJ", "Guardar", "abrir R/P", "Eliminar", "Si"]
+    assert pagina.ddjj == [ORIGINAL] and not errores
+
+
+def test_si_la_lista_no_contesta_no_agrega_nada(api, monkeypatch):
+    preparar(api)
+    pagina = Pagina(ddjj=())
+    contesta = pagina.evaluate
+    pagina.evaluate = lambda script, a: False if script == E._RECARGAR else contesta(script, a)
+    r, _ = _consultar(monkeypatch, pagina)
+    assert "no contesta la lista" in r and not pagina.hecho
+
+
+def test_elimina_la_nueva_aunque_no_pueda_leer(api, monkeypatch):
+    preparar(api)
+    pagina = Pagina(leer=(None, None))
+    r, _ = _consultar(monkeypatch, pagina, cuits=3)
+    assert "no pudo leer" in r and pagina.hecho[-2:] == ["Eliminar", "Si"] and pagina.ddjj == [ORIGINAL]
+
+
+def test_no_elimina_si_no_es_seguro_que_sea_la_nueva(api, monkeypatch):
+    preparar(api)
+    # Quedó seleccionada otra, está presentada o tiene ✓: ni siquiera aprieta «Eliminar».
+    for mal in ({"id": 101}, {"estado": E.PRESENTADA}, {"con_tilde": True}):
+        pagina = Pagina(**mal)
+        r, errores = _consultar(monkeypatch, pagina)
+        assert "Eliminar" not in pagina.hecho and "IMPORTANTE" in errores and r["estado"] == "con_pendientes"
+    # El cartel nombra a otra DDJJ: contesta «No».
+    pagina = Pagina(cartel=CARTEL.replace("Rectificativa 1", "Original"))
+    _, errores = _consultar(monkeypatch, pagina)
+    assert pagina.hecho[-2:] == ["Eliminar", "No"] and "IMPORTANTE" in errores and ORIGINAL in pagina.ddjj
+
+
+def test_cuando_no_agrega_nada(api, monkeypatch):
+    preparar(api)
+    # Ya hay una presentada y no se confirmó: frena con el texto que la pantalla reconoce.
+    pagina = Pagina()
+    r, _ = _consultar(monkeypatch, pagina, igual=False)
+    assert r.startswith(E.YA_HAY_DDJJ) and pagina.hecho == []
+    # Hay una sin presentar: no la toca, aunque se haya confirmado.
+    pagina = Pagina(ddjj=[NUEVA, ORIGINAL])
+    r, _ = _consultar(monkeypatch, pagina)
+    assert "sin presentar" in r and pagina.hecho == []
+    # El ensayo encuentra los botones y no aprieta ninguno.
+    pagina = Pagina()
+    r, _ = _consultar(monkeypatch, pagina, ensayo=True, igual=False)
+    assert r["ddjj_del_mes"] == ["Original"] and pagina.hecho == []
+
+
+def test_nueva_ddjj_solo_si_es_una_sola_y_esta_abierta():
+    assert E.nueva_ddjj([ORIGINAL], [NUEVA, ORIGINAL]) == NUEVA
+    assert E.nueva_ddjj([ORIGINAL], [ORIGINAL]) is None
+    assert E.nueva_ddjj([], [NUEVA, ORIGINAL]) is None
+    assert E.nueva_ddjj([ORIGINAL], [{**NUEVA, "estado": 0}, ORIGINAL]) is None
+    assert E.nueva_ddjj([ORIGINAL], [{**NUEVA, "id": None}, ORIGINAL]) is None

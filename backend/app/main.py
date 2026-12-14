@@ -13,7 +13,7 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import ajustes, arciba, cuenta, ejecucion, mayor, percepciones, planilla, procesos, retenciones, servicio
+from . import ajustes, arciba, cuenta, debito_credito, ejecucion, mayor, percepciones, planilla, procesos, retenciones, servicio
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
 from .excel import armar_a_corregir, armar_excel
 
@@ -283,6 +283,81 @@ def recorrer_arba_percepciones(periodo: str = Query(pattern=r"^\d{7}$")):
         raise servicio.ErrorDeUso("Falta la credencial de ARBA: cargala en Configuración.")
     return procesos.iniciar(procesos.GENERAL, arba.titulo_percepciones(periodo),
                             lambda p: arba.recorrer_percepciones(p, periodo)).a_dict()
+
+
+# --- Débito y Crédito (Xubio + ARCA) -----------------------------------------------------------
+
+
+class BancoDeMovimiento(BaseModel):
+    fila: int
+    banco: str | None = Field(None, max_length=60)
+
+
+class AsientoRevisado(BaseModel):
+    respuesta: Literal["si", "no"]
+
+
+class Compensacion(BaseModel):
+    anticipo: str = Field(min_length=1, max_length=20)
+    numero: str = Field(min_length=1, max_length=60)
+
+
+@app.get("/api/debito-credito/{periodo}")
+def ver_debito_credito(periodo: str):
+    return debito_credito.resumen(periodo)
+
+
+@app.put("/api/debito-credito/{periodo}/archivos/{cual}")
+async def subir_debito_credito(periodo: str, cual: Literal["mayor", "papel"], nombre: str, request: Request):
+    contenido = await request.body()
+    return await run_in_threadpool(debito_credito.cargar, periodo, cual, nombre, contenido)
+
+
+@app.get("/api/debito-credito/{periodo}/archivos/{cual}")
+def bajar_debito_credito(periodo: str, cual: str):
+    """mayor, papel, actualizado (los papeles con el mes completo) o comprobante:<banco>."""
+    nombre, contenido = debito_credito.archivo(periodo, cual)
+    tipo = "application/pdf" if cual.startswith("comprobante:") else XLSX
+    return Response(contenido, media_type=tipo, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nombre)}"})
+
+
+@app.put("/api/debito-credito/{periodo}/banco")
+def elegir_banco(periodo: str, datos: BancoDeMovimiento):
+    return debito_credito.elegir_banco(periodo, datos.fila, datos.banco)
+
+
+@app.put("/api/debito-credito/{periodo}/asiento")
+def revisar_asiento(periodo: str, datos: AsientoRevisado):
+    return debito_credito.confirmar_asiento(periodo, datos.respuesta)
+
+
+@app.put("/api/debito-credito/{periodo}/compensaciones/{banco}")
+def registrar_compensacion(periodo: str, banco: str, datos: Compensacion):
+    """Solo anota lo que la persona ya hizo en ARCA."""
+    return debito_credito.registrar_compensacion(periodo, banco, datos.anticipo, datos.numero)
+
+
+@app.delete("/api/debito-credito/{periodo}/compensaciones/{banco}")
+def sacar_compensacion(periodo: str, banco: str):
+    return debito_credito.sacar_compensacion(periodo, banco)
+
+
+@app.put("/api/debito-credito/{periodo}/compensaciones/{banco}/comprobante")
+async def subir_comprobante(periodo: str, banco: str, nombre: str, request: Request):
+    contenido = await request.body()
+    return await run_in_threadpool(debito_credito.guardar_comprobante, periodo, banco, nombre, contenido)
+
+
+@app.post("/api/debito-credito/{periodo}/bot/mayor", status_code=202)
+def bajar_mayor_xubio(periodo: str):
+    """Baja el Libro Mayor de Xubio. Solo lee."""
+    from .bots import xubio
+
+    if any(c["hecha"] for c in debito_credito.resumen(periodo)["compensaciones"]):
+        raise servicio.ErrorDeUso("Ya hay compensaciones registradas: no se puede cambiar el Libro Mayor.")
+    if not cuenta.leer("xubio"):
+        raise servicio.ErrorDeUso("Falta la credencial de Xubio: cargala en Credenciales.")
+    return procesos.iniciar(procesos.GENERAL, f"{xubio.TITULO} {periodo}", lambda p: xubio.bajar_mayor(p, periodo)).a_dict()
 
 
 @app.get("/api/bots/arba/recorridos")
@@ -742,8 +817,12 @@ def cargar_en_earciba(periodo_id: str, datos: CargaEarciba, s: BD):
     return procesos.iniciar(periodo_id, "Cargar el TXT final en e-ARCIBA", trabajo).a_dict()
 
 
+class ConsultaEarciba(CargaEarciba):
+    aunque_haya_ddjj: bool = False  # la persona confirmó agregar otra DDJJ en un período que ya tiene una
+
+
 @app.post("/api/periodos/{periodo_id}/earciba/consultar-cuit", status_code=202)
-def consultar_cuit_en_earciba(periodo_id: str, datos: CargaEarciba, s: BD):
+def consultar_cuit_en_earciba(periodo_id: str, datos: ConsultaEarciba, s: BD):
     """El bot busca en AGIP los CUIT que figuran como 1 y los corrige. Al final elimina la carga de
     Retenciones/Percepciones que hizo para consultar. Con ensayo, entra y no toca nada."""
     from .bots import earciba_consulta
@@ -754,7 +833,7 @@ def consultar_cuit_en_earciba(periodo_id: str, datos: CargaEarciba, s: BD):
     if not cuits and not datos.ensayo:
         raise servicio.ErrorDeUso("No hay CUIT con categoría 1 para buscar en AGIP.")
     titulo = "Ensayo de consulta de CUIT en e-ARCIBA" if datos.ensayo else "Consulta de CUIT en e-ARCIBA"
-    trabajo = lambda p: earciba_consulta.consultar(p, periodo_id, cuits, datos.ensayo)  # noqa: E731
+    trabajo = lambda p: earciba_consulta.consultar(p, periodo_id, cuits, datos.ensayo, datos.aunque_haya_ddjj)  # noqa: E731
     return procesos.iniciar(periodo_id, titulo, trabajo).a_dict()
 
 

@@ -4,6 +4,7 @@ import { explicar } from '../../core/services/api';
 import { Icono } from '../../shared/components/icono';
 import { CeldaExcel, LibroExcel, TxtFinalVista } from '../../shared/models/modelos';
 import { ArcibaService } from './arciba.service';
+import { AYUDA_LINEA, ESTILOS_LINEA, TITULO_LINEA, tieneLinea } from './columna-linea';
 
 const LEYENDA: Record<string, { texto: string; fondo: string }> = {
   verde: { texto: 'Verde: corregido', fondo: '#E2EFDA' },
@@ -17,7 +18,7 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
 @Component({
   selector: 'app-arciba-comparar',
   imports: [DecimalPipe, Icono],
-  styles: `
+  styles: [`
     :host { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
     @media (max-width: 1000px) { :host { grid-template-columns: minmax(0, 1fr); } }
     .cp-panel { display: flex; flex-direction: column; min-width: 0; height: calc(100vh - 150px); min-height: 480px; padding: 0; overflow: hidden; }
@@ -47,7 +48,7 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
     .cp-hueco { top: 22px; border-bottom: 1px solid #c8ced8; color: var(--color-tenue); font-family: 'Segoe UI', sans-serif; font-size: 0.75rem; }
     .cp-regla .cp-n, .cp-hueco .cp-n { background: #eef6f1; }
     .cp-pestanas { display: inline-flex; gap: 4px; }
-  `,
+  `, ESTILOS_LINEA],
   template: `
     <!-- Izquierda: el TXT final en Excel. -->
     <section class="mf-panel cp-panel" aria-label="TXT final en Excel">
@@ -67,15 +68,17 @@ const LEYENDA: Record<string, { texto: string; fondo: string }> = {
         @if (hoja(); as h) {
           <table>
             <thead>
-              <tr><th class="n"></th>@for (l of h.letras; track l) { <th>{{ l }}</th> }</tr>
+              <tr><th class="n"></th>@for (l of h.letras; track l) { <th [class.linea]="$first && conLinea()">{{ l }}</th> }</tr>
               @if (h.filas[0]; as t) {
-                <tr class="cp-titulos"><td class="n">{{ t.n }}</td>@for (c of t.celdas; track $index) { <td [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> }</tr>
+                <tr class="cp-titulos"><td class="n">{{ t.n }}</td>@for (c of t.celdas; track $index) {
+                  @if ($first && conLinea()) { <td class="linea" [style]="estilo(c)" [title]="ayudaLinea">{{ tituloLinea }}</td> } @else { <td [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> }
+                }</tr>
               }
             </thead>
             <tbody>
               @for (f of h.filas.slice(1); track f.n; let i = $index) {
                 <tr [class.marcada]="marcada() === i" (mouseenter)="marcada.set(i)">
-                  <td class="n">{{ f.n }}</td>@for (c of f.celdas; track $index) { <td [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> }
+                  <td class="n">{{ f.n }}</td>@for (c of f.celdas; track $index) { <td [class.linea]="$first && conLinea()" [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> }
                 </tr>
               }
             </tbody>
@@ -127,6 +130,9 @@ export class CompararArciba {
   /** La línea bajo el mouse, marcada en los dos lados (0 = primera línea). */
   protected readonly marcada = signal<number | null>(null);
   protected readonly hoja = computed(() => this.libro()?.hojas[0] ?? null);
+  protected readonly tituloLinea = TITULO_LINEA;
+  protected readonly ayudaLinea = AYUDA_LINEA;
+  protected readonly conLinea = computed(() => tieneLinea(this.hoja()));
   protected readonly actual = computed(() => this.txt()?.archivos.find((a) => a.tipo === this.tipo()) ?? null);
   protected readonly colores = computed(() =>
     Object.entries(this.hoja()?.colores ?? {}).map(([clave, cantidad]) => ({ clave, cantidad, ...LEYENDA[clave] })));

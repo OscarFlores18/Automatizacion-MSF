@@ -45,6 +45,11 @@ bootstrapApplication(App, {
           title: titulo('ARBA Percepciones'),
         },
         {
+          path: 'debito-credito',
+          loadComponent: () => import('./app/features/debito-credito/debito-credito').then((m) => m.DebitoCredito),
+          title: titulo('Débito y Crédito'),
+        },
+        {
           path: 'automatizacion',
           loadComponent: () => import('./app/features/automatizacion/automatizacion').then((m) => m.Automatizacion),
           title: titulo('Automatizaciones'),

@@ -43,6 +43,28 @@ _LEER = """() => Ext.data.StoreManager.lookup('Ddjjs').getRange().map(r => {
 
 
 def abrir(pagina, p: Proceso) -> None:
+    """Del menú principal a e-ARCIBA. Si no carga, prueba otra vez (solo lee)."""
+    for intento in range(1, miba.INTENTOS):
+        try:
+            return _abrir(pagina, p)
+        except NoCargo:
+            if intento == miba.INTENTOS - 1:
+                raise
+            p.anotar(f"e-ARCIBA no terminó de cargar. Pruebo de nuevo ({intento + 1} de {miba.INTENTOS - 1}).", "aviso")
+            p.esperar(miba.PAUSA_REINTENTO)
+            if "/eArciba/" in pagina.url:  # ya entró: alcanza con recargar, sin volver al menú
+                try:
+                    return _esperar_lista(pagina, recargar=True)
+                except NoCargo:
+                    p.anotar("Sigue sin cargar. Vuelvo al menú para entrar de nuevo.", "aviso")
+            miba.elegir_representado(pagina, p, recargar=True)
+
+
+class NoCargo(ErrorDeUso):
+    pass
+
+
+def _abrir(pagina, p: Proceso) -> None:
     servicio = pagina.locator("a.learn-more").filter(
         has=pagina.locator("h5.titulo_servicio", has_text=re.compile(r"^\s*e-Arciba\s*$", re.I)))
     from playwright.sync_api import TimeoutError as Demora
@@ -53,11 +75,21 @@ def abrir(pagina, p: Proceso) -> None:
         raise ErrorDeUso("No aparece «e-Arciba» entre los servicios de la empresa elegida.") from e
     p.anotar("Abriendo e-ARCIBA.")
     seguro.clic(servicio.first, "e-Arciba")
+    _esperar_lista(pagina)
+
+
+def _esperar_lista(pagina, recargar: bool = False) -> None:
+    from playwright.sync_api import Error
+
     try:
+        if recargar:
+            pagina.reload(wait_until="domcontentloaded", timeout=60_000)
         pagina.wait_for_url(re.compile(r"/eArciba/"), timeout=60_000)
         pagina.wait_for_function(_ESPERAR_STORE, timeout=60_000)
-    except Demora as e:
-        raise ErrorDeUso("e-ARCIBA no terminó de cargar la lista de declaraciones juradas. Probá de nuevo más tarde.") from e
+    except Error as e:
+        if navegador.cerrado(e):  # cerraron la ventana
+            raise
+        raise NoCargo("e-ARCIBA no terminó de cargar la lista de declaraciones juradas. Probá de nuevo más tarde.") from e
 
 
 def leer(pagina) -> list[dict]:
