@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, effect, inject, input, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { Api, explicar } from '../../core/services/api';
 import { Icono } from '../../shared/components/icono';
 import { CeldaExcel, VistaExcel } from '../../shared/models/modelos';
@@ -28,6 +28,10 @@ interface Dibujo extends CeldaExcel { c: number; alto: number; ancho: number; nu
     .fe-datos strong { display: block; font-size: 0.92rem; font-weight: 600; overflow-wrap: anywhere; }
     .fe-datos small { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; color: var(--color-tenue); font-size: 0.8rem; }
     .fe-botones { display: flex; flex-wrap: wrap; gap: 8px; }
+    .fe-quitar { display: grid; flex: none; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--color-error-borde); border-radius: 9px; background: #fff; color: var(--color-error); cursor: pointer; }
+    .fe-quitar:hover:not(:disabled) { border-color: var(--color-error); background: var(--color-error); color: #fff; }
+    .fe-quitar:focus-visible { outline: 2px solid var(--color-error); outline-offset: 2px; }
+    .fe-quitar:disabled { border-color: var(--color-borde); color: var(--color-tenue); opacity: 0.5; cursor: not-allowed; }
     .xl { width: min(1240px, calc(100vw - 32px)); max-width: none; max-height: none; overflow: hidden; }
     .xl-caja { display: flex; flex-direction: column; height: min(780px, calc(100vh - 32px)); background: #fff; color: #222; }
     .xl-cab { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 14px; background: #217346; color: #fff; }
@@ -69,6 +73,7 @@ interface Dibujo extends CeldaExcel { c: number; alto: number; ancho: number; nu
         <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="abrir()" [attr.aria-label]="'Ver ' + etiqueta()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg> Ver</button>
         <a class="mf-btn mf-btn-chico" [href]="descarga()" download [attr.aria-label]="'Descargar ' + etiqueta()"><app-icono nombre="descargar" [tamano]="16" /> Descargar</a>
+        @if (conQuitar()) { <button type="button" class="fe-quitar" [disabled]="!!noSeQuita()" [title]="noSeQuita() || 'Quitar este Excel'" [attr.aria-label]="'Quitar ' + etiqueta()" (click)="quitar.emit()"><app-icono nombre="cerrar" [tamano]="18" [trazo]="2.5" /></button> }
       </div>
     </div>
 
@@ -115,6 +120,11 @@ export class FilaExcel {
   readonly nombre = input.required<string>();
   readonly etiqueta = input.required<string>();
   readonly tamano = input(0);
+  /** Con la X para sacarlo del mes. */
+  readonly conQuitar = input(false);
+  /** Por qué ahora no se puede quitar (vacío: se puede). */
+  readonly noSeQuita = input('');
+  readonly quitar = output<void>();
   /** Las filas del mes: la planilla se abre parada en la primera. */
   readonly filas = input<number[]>([]);
 

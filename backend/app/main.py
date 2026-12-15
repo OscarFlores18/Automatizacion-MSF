@@ -366,6 +366,12 @@ def bajar_debito_credito(periodo: str, cual: str):
     return Response(contenido, media_type=tipo, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nombre)}"})
 
 
+@app.delete("/api/debito-credito/{periodo}/archivos/{cual}")
+def quitar_debito_credito(periodo: str, cual: Literal["mayor", "papel"]):
+    """Saca ese Excel del mes (no borra el archivo de la carpeta)."""
+    return debito_credito.quitar(periodo, cual)
+
+
 @app.get("/api/debito-credito/{periodo}/vista/{cual}")
 def vista_debito_credito(periodo: str, cual: Literal["mayor", "papel", "actualizado"]):
     """La vista previa de cada archivo, con lo que se usó y lo que se completó en color."""

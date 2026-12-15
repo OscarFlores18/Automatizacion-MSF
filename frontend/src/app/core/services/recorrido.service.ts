@@ -61,6 +61,7 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
   ],
   'debito-credito': [
     { objetivo: '', titulo: 'Débito y Crédito', texto: 'De los papeles de trabajo salen los importes por banco, el asiento de Xubio y las compensaciones de ARCA.' },
+    { objetivo: 'dc-manual', titulo: 'Manual', texto: 'Cómo hacer cada parte en Xubio y en ARCA, con los datos del mes para copiar.' },
     { objetivo: 'dc-papeles', titulo: 'Papeles de trabajo', texto: 'Cargá tu Excel acá. El mes se detecta solo y el bot trae el Libro Mayor de Xubio.', puntos: ['Tu Excel no se modifica: se completa una copia.', 'El bot en Xubio solo lee.'] },
     { objetivo: 'dc-mayor', titulo: 'El bot', texto: 'Acá ves qué está haciendo. En ARCA te deja en la pantalla y confirmás vos.' },
     { objetivo: 'dc-listo', titulo: 'Papeles completos', texto: 'Tu Excel con el mes completo, para verlo o descargarlo.' },

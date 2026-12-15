@@ -1,6 +1,7 @@
 import { Component, OnDestroy, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ProcesoService } from '../../core/services/proceso.service';
+import { mensajeFinal } from '../mensaje-proceso';
 import { Proceso } from '../models/modelos';
 import { Icono } from './icono';
 import { PasosProceso } from './pasos-proceso';
@@ -137,12 +138,7 @@ export class AvanceBot implements OnDestroy {
   });
 
   /** Al terminar: qué pasó, en una frase. */
-  protected readonly mensaje = computed(() => {
-    const p = this.proceso();
-    const lineas = [...p.registro].reverse().filter((l) => !/^Terminado/.test(l.texto));
-    const grave = ['error', 'con_pendientes'].includes(p.estado) ? lineas.find((l) => l.nivel === 'error') : undefined;
-    return (grave ?? lineas.find((l) => l.nivel === 'ok' || l.nivel === 'aviso'))?.texto ?? null;
-  });
+  protected readonly mensaje = computed(() => mensajeFinal(this.proceso()));
 
   ngOnDestroy(): void {
     clearInterval(this.reloj);

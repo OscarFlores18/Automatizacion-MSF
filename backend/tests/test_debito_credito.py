@@ -418,3 +418,29 @@ def test_arca_se_abre_despues_de_confirmar_el_asiento(api):
     assert "en cero" in api.post(f"{URL}/bot/arca").json()["detail"]
     api.put(f"{URL}/asiento", json={"respuesta": "si"})
     assert "credencial de ARCA" in api.post(f"{URL}/bot/arca").json()["detail"]
+
+
+def test_quitar_un_excel(api):
+    preparar(api)
+    assert api.put(f"{URL}/banco", json={"fila": 3, "banco": "BBVA"}).status_code == 200
+    assert api.put(f"{URL}/asiento", json={"respuesta": "si"}).status_code == 200
+    guardados = len(list((dc.CARPETA / "2026-11").glob("*.xlsx")))
+    r = api.delete(f"{URL}/archivos/mayor").json()
+    assert list(r["archivos"]) == ["papel"] and not r["listo"] and not r["movimientos"]
+    assert api.delete(f"{URL}/archivos/mayor").status_code == 404
+    # Al traerlo de nuevo no queda nada de lo anterior: ni el banco elegido a mano ni el OK del asiento.
+    r = subir(api, "mayor", mayor()).json()
+    assert r["listo"] and r["asiento"]["revision"] is None and not any(m["a_mano"] for m in r["movimientos"])
+    assert list(api.delete(f"{URL}/archivos/papel").json()["archivos"]) == ["mayor"]
+    assert api.delete(f"{URL}/archivos/mayor").json()["archivos"] == {}
+    assert api.get("/api/debito-credito").json() == []  # un mes sin archivos no figura
+    assert len(list((dc.CARPETA / "2026-11").glob("*.xlsx"))) == guardados + 1  # en la carpeta siguen todos
+
+
+def test_no_se_quita_un_excel_con_compensaciones_hechas(api):
+    preparar(api)
+    api.put(f"{URL}/asiento", json={"respuesta": "si"})
+    assert api.put(f"{URL}/compensaciones/BBVA", json={"anticipo": "7", "numero": "1"}).status_code == 200
+    for cual in ("papel", "mayor"):
+        assert api.delete(f"{URL}/archivos/{cual}").status_code == 409
+    assert api.get(URL).json()["listo"]

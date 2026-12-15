@@ -17,6 +17,13 @@ import { VistaExcelArciba } from './vista-excel';
     :host { display: contents; }
     .am-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 4px; }
     .am-bloqueado { display: grid; justify-items: center; gap: 8px; padding: 36px 16px; text-align: center; color: var(--color-tenue); }
+    .am-camino { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0 14px; padding: 0; list-style: none; }
+    .am-camino li { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border: 1px solid var(--color-borde); border-radius: 999px; background: #fff; font-size: 0.87rem; font-weight: 600; }
+    .am-camino i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--color-panel-alt); font-size: 0.76rem; font-style: normal; font-weight: 800; }
+    .am-camino .hecho { border-color: var(--color-ok-borde); color: var(--color-ok-texto); }
+    .am-camino .hecho i { background: var(--color-ok); color: #fff; }
+    .am-camino .sigue { border-color: var(--color-acento); color: var(--color-acento-texto); }
+    .am-camino .sigue i { background: var(--color-acento); color: #fff; }
     .am-bloqueado strong { color: var(--color-texto, #1f2937); font-size: 1.05rem; }
     .am-hecho { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid #9fd8b4; border-radius: 999px; background: #e9f8ef; color: #1e7a45; font-size: 0.86rem; font-weight: 700; }
     .am-vencido { padding: 6px 12px; border-radius: 999px; background: #fff3dc; color: #9a5b00; font-size: 0.82rem; font-weight: 700; }
@@ -54,6 +61,11 @@ import { VistaExcelArciba } from './vista-excel';
     } @else if (bloqueo(); as motivo) {
       <section class="mf-panel"><div class="am-bloqueado"><app-icono nombre="candado" [tamano]="28" /><strong>Este paso está bloqueado</strong>
         <p class="m-0">{{ motivo }}</p>
+        <ol class="am-camino" aria-label="Lo que hace falta antes">
+          @for (c of camino(); track c.ruta; let i = $index) {
+            <li [class.hecho]="c.hecho" [class.sigue]="c.ruta === falta()?.ruta"><i aria-hidden="true">{{ c.hecho ? '✓' : i + 1 }}</i>{{ c.nombre }}<span class="sr-only">{{ c.hecho ? ': hecho' : ': falta' }}</span></li>
+          }
+        </ol>
         @if (falta(); as f) { <a class="mf-btn" [routerLink]="f.ruta">Ir a {{ f.nombre }}</a> }</div></section>
     } @else {
       <ng-content select="[arriba]" />
@@ -98,6 +110,14 @@ export class ArcibaMarco {
       if (p.revision && !d.revision[p.revision].vigente) return p;
     }
     return PASOS_ARCIBA[this.indice() - 1] ?? null;
+  });
+  /** Los pasos anteriores a este, con lo que ya está hecho. */
+  protected readonly camino = computed(() => {
+    const d = this.s.datos();
+    return PASOS_ARCIBA.slice(0, this.indice()).map((p) => ({
+      ...p,
+      hecho: !!d && (p.revision ? d.revision[p.revision].vigente : p.ruta !== '/arciba/aprobacion' || d.aprobacion.vigente),
+    }));
   });
   protected readonly estado = computed(() => {
     const r = this.paso().revision;

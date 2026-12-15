@@ -12,8 +12,10 @@ import { ConfirmModal } from '../../shared/components/confirm-modal';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Esqueleto } from '../../shared/components/esqueleto';
 import { Icono } from '../../shared/components/icono';
+import { Manual } from '../../shared/components/manual';
 import { Plegable } from '../../shared/components/plegable';
 import { FilaExcel } from './fila-excel';
+import { manualDebitoCredito } from './manual-debito-credito';
 
 type Cual = 'mayor' | 'papel';
 
@@ -88,7 +90,7 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
  * confirma una persona.
  */
 @Component({
-  imports: [Alerta, AvanceBot, ConfirmModal, DatePipe, DecimalPipe, Encabezado, Esqueleto, FilaExcel, FormsModule, Icono, Plegable, RouterLink],
+  imports: [Alerta, AvanceBot, ConfirmModal, DatePipe, DecimalPipe, Encabezado, Esqueleto, FilaExcel, FormsModule, Icono, Manual, Plegable, RouterLink],
   styles: `
     .dc-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
     .dc-lado { position: sticky; top: 12px; }
@@ -138,7 +140,9 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
     tfoot td { font-weight: 800; }
   `,
   template: `
-    <app-encabezado titulo="Débito y Crédito" [bajada]="empresa() + ' · Cargá los papeles de trabajo y el bot trae el Libro Mayor de Xubio.'" />
+    <app-encabezado titulo="Débito y Crédito" [bajada]="empresa() + ' · Cargá los papeles de trabajo y el bot trae el Libro Mayor de Xubio.'">
+      @if (datos(); as d) { <app-manual data-tour="dc-manual" titulo="Manual del mes" [bajada]="'Débito y Crédito · ' + d.periodo_nombre" [capitulos]="manual()" [inicio]="capitulo()" [clave]="d.periodo" /> }
+    </app-encabezado>
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 
@@ -162,11 +166,11 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
               }</div>
             @if (d.archivos.papel; as a) {
               <div class="dc-archivos">
-                <app-fila-excel cual="papel" etiqueta="Papeles de trabajo" [periodo]="d.periodo" [nombre]="a.nombre" [tamano]="a.tamano" [filas]="d.papel?.filas ?? []">
+                <app-fila-excel cual="papel" etiqueta="Papeles de trabajo" [periodo]="d.periodo" [nombre]="a.nombre" [tamano]="a.tamano" [filas]="d.papel?.filas ?? []" [conQuitar]="true" [noSeQuita]="noSeQuita()" (quitar)="pedirQuitar('papel')">
                   <button accion type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="cargando()" (click)="entradaPapel.click()">Cargar otro</button>
                 </app-fila-excel>
                 @if (d.archivos.mayor; as m) {
-                  <app-fila-excel cual="mayor" etiqueta="Libro Mayor de Xubio" [periodo]="d.periodo" [nombre]="m.nombre" [tamano]="m.tamano">
+                  <app-fila-excel cual="mayor" etiqueta="Libro Mayor de Xubio" [periodo]="d.periodo" [nombre]="m.nombre" [tamano]="m.tamano" [conQuitar]="true" [noSeQuita]="noSeQuita()" (quitar)="pedirQuitar('mayor')">
                     <ng-container ngProjectAs="[detalle]">@if (conErrores()) { <span class="mf-badge mf-badge-aviso">Vino con errores</span> }</ng-container>
                     <ng-container ngProjectAs="[accion]">@if (conErrores()) {
                       <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="bloqueado() || !credencial()" (click)="bajarMayor()"><app-icono nombre="refrescar" [tamano]="15" /> Reintentar</button>
@@ -175,10 +179,11 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
                 } @else {
                   <div class="dc-cargado"><app-icono nombre="planilla" [tamano]="22" />
                     <span class="flex-1">{{ trayendo() ? 'Trayendo el Libro Mayor de Xubio…' : 'El Libro Mayor de Xubio todavía no está.' }}</span>
-                    @if (!trayendo()) { <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="bloqueado() || !credencial()" (click)="bajarMayor()"><app-icono nombre="refrescar" [tamano]="15" /> Reintentar</button> }</div>
+                    @if (!trayendo()) { <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="bloqueado() || !credencial()" (click)="bajarMayor()"><app-icono nombre="refrescar" [tamano]="15" /> {{ conErrores() ? 'Reintentar' : 'Traerlo' }}</button> }</div>
                 }
               </div>
             } @else {
+              <div class="dc-archivos">
               <div class="dc-zona" [class.encima]="encima()" role="button" tabindex="0" aria-label="Cargar los papeles de trabajo"
                 (click)="entradaPapel.click()" (keydown.enter)="entradaPapel.click()" (keydown.space)="$event.preventDefault(); entradaPapel.click()"
                 (dragover)="$event.preventDefault(); encima.set(true)" (dragleave)="encima.set(false)" (drop)="soltar($event)">
@@ -187,6 +192,10 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
                 <p>El mes se detecta solo y el bot trae el Libro Mayor de Xubio. Tu Excel no se modifica.</p>
                 <p><span class="font-semibold text-[var(--color-acento-texto)]">Arrastralo acá</span> o hacé clic para elegirlo</p>
               </div>
+              @if (d.archivos.mayor; as m) {
+                <app-fila-excel cual="mayor" etiqueta="Libro Mayor de Xubio" [periodo]="d.periodo" [nombre]="m.nombre" [tamano]="m.tamano" [conQuitar]="true" [noSeQuita]="noSeQuita()" (quitar)="pedirQuitar('mayor')" />
+              }
+              </div>
             }
             <input #entradaPapel type="file" hidden accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" (change)="elegirPapel($event)" />
           </section>
@@ -194,7 +203,7 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
           @if (d.problemas.length) { <app-alerta nivel="error" titulo="Para seguir hay que resolver esto" [mensajes]="d.problemas" /> }
           @if (d.avisos.length) { <app-alerta nivel="aviso" titulo="Para revisar" [mensajes]="d.avisos" /> }
 
-          @if (d.movimientos.length) {
+          @if (d.archivos.papel && d.movimientos.length) {
             <section class="mf-panel" aria-labelledby="dc-2" data-tour="dc-listo">
               <div class="dc-paso"><span class="dc-num">2</span> <h2 id="dc-2" class="m-0 text-base font-extrabold">Papeles completos</h2>
                 @if (d.listo) { <button type="button" class="mf-btn mf-btn-chico ml-auto" (click)="elegida.set('asiento')">Seguir con el asiento →</button> }</div>
@@ -372,6 +381,10 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
     <app-confirm-modal [(abierto)]="confirmarSacar" [titulo]="'¿Sacar el registro de ' + aSacar() + '?'" textoConfirmar="Sacar registro" [peligro]="true" (confirmado)="sacar()">
       Se borra solo lo anotado acá. <b>En ARCA no cambia nada</b>: si la compensación se hizo, sigue hecha.
     </app-confirm-modal>
+    <app-confirm-modal [(abierto)]="confirmarQuitar" [titulo]="aQuitar() === 'papel' ? '¿Quitar los papeles de trabajo?' : '¿Quitar el Libro Mayor?'" textoConfirmar="Quitar" [peligro]="true" (confirmado)="quitar()">
+      {{ aQuitar() === 'papel' ? 'Después podés cargar otro Excel.' : 'Después lo podés volver a traer de Xubio.' }}
+      @if (datos()?.listo) { Los papeles completos dejan de verse hasta que estén los dos archivos, y vas a tener que confirmar de nuevo el asiento. }
+    </app-confirm-modal>
   `,
 })
 export class DebitoCredito implements OnDestroy {
@@ -395,6 +408,8 @@ export class DebitoCredito implements OnDestroy {
   protected readonly credencialArca = signal<boolean | null>(null);
   protected readonly confirmarSacar = signal(false);
   protected readonly aSacar = signal('');
+  protected readonly confirmarQuitar = signal(false);
+  protected readonly aQuitar = signal<Cual>('papel');
   protected anticipo: Record<string, string> = {};
   protected numero: Record<string, string> = {};
 
@@ -414,6 +429,15 @@ export class DebitoCredito implements OnDestroy {
   protected readonly trayendo = computed(() => this.procesoXubio()?.estado === 'corriendo');
   /** No se cambian los archivos con compensaciones hechas ni mientras el bot los está trayendo. */
   protected readonly bloqueado = computed(() => this.ocupado() || this.hayHechas() || this.proceso.corriendo());
+
+  /** Por qué no se puede quitar un Excel ahora (vacío: se puede). */
+  protected readonly noSeQuita = computed(() =>
+    this.hayHechas() ? 'Ya hay compensaciones registradas con estos importes: primero sacá el registro en ARCA'
+    : this.proceso.corriendo() ? 'Hay un bot trabajando: esperá a que termine'
+    : this.ocupado() ? 'Esperá un momento' : '');
+  protected readonly manual = computed(() => (this.datos() ? manualDebitoCredito(this.datos()!, this.empresa()) : []));
+  /** El capítulo del paso en el que está. */
+  protected readonly capitulo = computed(() => (this.todoHecho() ? 4 : { archivos: 0, asiento: 2, arca: 3 }[this.pestana()]));
 
   /** Otros papeles sí se pueden cargar: van al mes que les corresponde. */
   protected readonly cargando = computed(() => this.ocupado() || this.proceso.corriendo());
@@ -553,6 +577,16 @@ export class DebitoCredito implements OnDestroy {
 
   protected async sacar(): Promise<void> {
     await this.intentar(() => this.api.delete<Resumen>(`debito-credito/${this.periodo()}/compensaciones/${encodeURIComponent(this.aSacar())}`));
+  }
+
+  protected pedirQuitar(cual: Cual): void {
+    this.aQuitar.set(cual);
+    this.confirmarQuitar.set(true);
+  }
+
+  protected async quitar(): Promise<void> {
+    this.elegida.set('archivos');
+    await this.intentar(() => this.api.delete<Resumen>(`debito-credito/${this.periodo()}/archivos/${this.aQuitar()}`), 'Excel quitado');
   }
 
   protected bajarMayor(): Promise<void> {

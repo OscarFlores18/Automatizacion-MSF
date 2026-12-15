@@ -383,6 +383,20 @@ def cambiar_mes(periodo: str, nuevo: str) -> dict:
     return r
 
 
+def quitar(periodo: str, cual: str) -> dict:
+    """Saca un Excel del mes. El archivo queda en la carpeta: solo deja de usarse."""
+    with _candado:
+        estado = _estado(periodo)
+        _sin_compensaciones(estado)
+        if not estado["archivos"].pop(cual, None):
+            raise NoExiste("Ese archivo ya no está cargado.")
+        if cual == "mayor":
+            estado["bancos"] = {}
+        estado["asiento"] = None
+        _grabar(periodo, estado)
+    return resumen(periodo)
+
+
 def historial() -> list[dict]:
     """Un renglón por mes cargado: qué falta y los papeles completos para volver a bajarlos."""
     lista = []
