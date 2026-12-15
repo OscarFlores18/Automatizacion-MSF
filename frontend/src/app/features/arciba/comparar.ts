@@ -1,5 +1,5 @@
 import { DecimalPipe } from '@angular/common';
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, ElementRef, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { explicar } from '../../core/services/api';
 import { Icono } from '../../shared/components/icono';
 import { CampoTxt, CeldaExcel, LibroExcel, TxtFinalVista } from '../../shared/models/modelos';
@@ -20,17 +20,14 @@ const normal = (v: string): string => {
 };
 
 /** Archivos finales: el TXT final en Excel (izquierda) y el TXT final (derecha), uno al lado del otro
- *  y en el mismo orden, para compararlos fila por fila. Se mueven juntos, con la misma numeración, y al
- *  elegir un campo (Letra, Total…) se ve ese dato al lado del número de línea en los dos. */
+ *  y en el mismo orden, para compararlos fila por fila. Se mueven juntos, con la misma numeración, y el
+ *  dato que se apunta con el mouse en uno se marca en el otro. */
 @Component({
   selector: 'app-arciba-comparar',
   imports: [DecimalPipe, Icono],
   styles: [`
     :host { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
     @media (max-width: 1000px) { :host { grid-template-columns: minmax(0, 1fr); } }
-    .cp-elegir { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; }
-    .cp-elegir label { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; }
-    .cp-elegir select { width: auto; min-width: 210px; }
     .cp-ok { color: #1e7a45; font-weight: 700; }
     .cp-mal { color: #a4501b; font-weight: 700; }
     .cp-panel { display: flex; flex-direction: column; min-width: 0; height: calc(100vh - 110px); min-height: 480px; padding: 0; overflow: hidden; }
@@ -47,49 +44,31 @@ const normal = (v: string): string => {
     th, td { height: 22px; box-sizing: border-box; border: 0 solid #dde1e7; border-width: 0 1px 1px 0; padding: 0 6px; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
     thead tr:first-child th { position: sticky; top: 0; z-index: 2; background: #f1f3f6; color: #555; font-weight: 600; text-align: center; }
     thead tr.cp-titulos td { position: sticky; top: 22px; z-index: 2; }
-    th.n, td.n, th.s, td.s, th.e, td.e { position: sticky; z-index: 1; background: #f1f3f6; color: #555; text-align: right; }
-    th.n, td.n, th.s, td.s { width: 52px; min-width: 52px; max-width: 52px; }
-    th.n, td.n { left: 0; font-weight: 700; }
-    th.s, td.s { left: 52px; color: #8a93a3; box-shadow: inset -3px 0 0 #aab4c3; padding-right: 9px; }
-    th.e, td.e { left: 104px; background: #fff6d6; color: #1f2937; font-weight: 700; text-align: left; box-shadow: inset -3px 0 0 #e0b93b; padding-right: 12px; }
-    td.e.mal, .cp-e.mal { background: #f8cbad; }
-    thead tr:first-child th.n, thead tr:first-child th.s, thead tr:first-child th.e, thead tr.cp-titulos td.n, thead tr.cp-titulos td.s, thead tr.cp-titulos td.e { z-index: 3; }
-    thead tr.cp-titulos td.n, thead tr.cp-titulos td.s { background: #f1f3f6; }
-    td.sel { background: #fff6d6; }
-    td.campo { padding: 0; }
-    td.campo button { display: block; width: 100%; height: 100%; padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-    td.campo button:hover, td.campo button:focus-visible { text-decoration: underline; outline: none; }
-    tr.marcada td:not(.s):not(.e) { box-shadow: inset 0 2px 0 #2b7bd3, inset 0 -2px 0 #2b7bd3; }
+    th.n, td.n { position: sticky; left: 0; z-index: 1; width: 52px; min-width: 52px; max-width: 52px; background: #f1f3f6; color: #555; font-weight: 700; text-align: right; box-shadow: inset -2px 0 0 #c3cbd7; }
+    thead tr:first-child th.n, thead tr.cp-titulos td.n { z-index: 3; background: #f1f3f6; }
+    tbody td:not(.n) { cursor: crosshair; }
+    tr.marcada td { box-shadow: inset 0 1px 0 #2b7bd3, inset 0 -1px 0 #2b7bd3; }
+    tr.marcada td.n, .cp-fila.marcada .cp-n { background: #2b7bd3; color: #fff; }
+    tr.marcada td.dato { background: #ffe38a !important; color: #1f2937 !important; box-shadow: inset 0 0 0 2px #d19a00; }
+    td.titulo { box-shadow: inset 0 -3px 0 #ffc83d; }
     .cp-txt { margin: 0; font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; font-size: 0.78rem; background: #fbfbfc; min-width: max-content; }
     .cp-fila { display: flex; height: 22px; line-height: 22px; white-space: pre; }
-    .cp-fila.marcada { background: #e3eefb; box-shadow: inset 0 2px 0 #2b7bd3, inset 0 -2px 0 #2b7bd3; }
-    .cp-n { position: sticky; left: 0; flex: none; box-sizing: border-box; width: 52px; padding-right: 6px; text-align: right; color: #555; font-weight: 700; background: #f1f3f6; border-right: 1px solid #dde1e7; user-select: none; }
-    .cp-s { left: 52px; color: #8a93a3; font-weight: 400; border-right: 3px solid #aab4c3; }
-    .cp-e { position: sticky; left: 104px; flex: none; box-sizing: content-box; padding: 0 8px; background: #fff6d6; border-right: 3px solid #e0b93b; font-weight: 700; overflow: hidden; }
-    .cp-l mark { background: #ffe38a; color: inherit; font-weight: 700; }
-    .cp-l { padding: 0 10px; }
-    .cp-regla, .cp-hueco { position: sticky; z-index: 1; color: #1d6f42; background: #eef6f1; }
+    .cp-fila.marcada { background: #e3eefb; box-shadow: inset 0 1px 0 #2b7bd3, inset 0 -1px 0 #2b7bd3; }
+    .cp-n { position: sticky; left: 0; z-index: 2; flex: none; box-sizing: border-box; width: 52px; padding-right: 6px; text-align: right; color: #555; font-weight: 700; background: #f1f3f6; border-right: 2px solid #c3cbd7; user-select: none; }
+    /* El dato marcado en el TXT: una caja encima de la línea, medida en caracteres. */
+    .cp-txt { position: relative; }
+    .cp-marca { position: absolute; left: calc(62px + var(--desde) * 1ch); width: calc(var(--largo) * 1ch); height: 22px; box-sizing: border-box; background: #ffe38a; box-shadow: 0 0 0 2px #d19a00; border-radius: 2px; mix-blend-mode: multiply; pointer-events: none; }
+    .cp-marca[hidden] { display: none; }
+    .cp-dato { position: sticky; left: 62px; color: #1f2937; }
+    .cp-l { padding: 0 10px; cursor: crosshair; }
+    .cp-regla .cp-l, .cp-hueco .cp-l { cursor: default; }
+    .cp-regla, .cp-hueco { position: sticky; z-index: 3; color: #1d6f42; background: #eef6f1; }
     .cp-regla { top: 0; }
     .cp-hueco { top: 22px; border-bottom: 1px solid #c8ced8; color: var(--color-tenue); font-family: 'Segoe UI', sans-serif; font-size: 0.75rem; }
     .cp-regla .cp-n, .cp-hueco .cp-n { background: #eef6f1; font-weight: 600; font-size: 0.7rem; }
-    .cp-hueco .cp-e { font-size: 0.75rem; }
     .cp-pestanas { display: inline-flex; gap: 4px; }
   `],
   template: `
-    <div class="mf-panel cp-elegir">
-      <label>¿Qué querés comparar?
-        <select class="mf-input" [value]="campo()" (change)="elegir($any($event.target).value)">
-          <option value="">Toda la línea</option>
-          @for (c of campos(); track c.titulo) { <option [value]="c.titulo" [selected]="c.titulo === campo()">{{ c.titulo }}</option> }
-        </select>
-      </label>
-      @if (elegido(); as c) {
-        @if (distintas(); as n) { <span class="cp-mal">«{{ c.titulo }}» es distinto en {{ n | number }} líneas (en naranja)</span> }
-        @else { <span class="cp-ok">✓ «{{ c.titulo }}» es igual en las {{ comparadas().length | number }} líneas</span> }
-        <button type="button" class="mf-btn-link" (click)="elegir('')">Ver toda la línea</button>
-      } @else { <span class="mf-sub">Elegí un campo acá, o tocá su título en el Excel: aparece al lado del número de línea en los dos archivos.</span> }
-    </div>
-
     <!-- Izquierda: el TXT final en Excel. -->
     <section class="mf-panel cp-panel" aria-label="TXT final en Excel">
       <div class="cp-cab">
@@ -98,6 +77,8 @@ const normal = (v: string): string => {
           @if (hoja(); as h) {
             <div class="cp-leyenda">
               <span class="mf-sub">{{ h.total - 1 | number }} líneas</span>
+              @if (distintas(); as n) { <span class="cp-mal">{{ n | number }} {{ n === 1 ? 'dato distinto' : 'datos distintos' }} en el TXT (en naranja)</span> }
+              @else if (txt()) { <span class="cp-ok">✓ Igual al TXT</span> }
               @for (c of colores(); track c.clave) { <span><i [style.background]="c.fondo"></i>{{ c.texto }} · {{ c.cantidad | number }}</span> }
             </div>
           }
@@ -108,22 +89,19 @@ const normal = (v: string): string => {
         @if (hoja(); as h) {
           <table>
             <thead>
-              <tr><th class="n"></th><th class="s"></th>@if (elegido()) { <th class="e"></th> }@for (l of h.letras; track l) { @if (!$first || !conLinea()) { <th>{{ l }}</th> } }</tr>
+              <tr><th class="n"></th>@for (l of h.letras; track l) { @if (!$first || !conLinea()) { <th>{{ l }}</th> } }</tr>
               @if (h.filas[0]; as t) {
-                <tr class="cp-titulos"><td class="n" title="Número de línea en el TXT final">Línea</td><td class="s" title="Número de línea en el TXT de SAP">En SAP</td>
-                  @if (elegido(); as e) { <td class="e">{{ e.titulo }}</td> }
+                <tr class="cp-titulos"><td class="n" title="Número de línea en el TXT final">Línea</td>
                   @for (c of t.celdas; track $index) { @if (!$first || !conLinea()) {
-                    @if (esCampo(c.v)) { <td class="campo" [style]="estilo(c)"><button type="button" [title]="'Comparar ' + c.v" (click)="elegir(c.v)">{{ c.v }}</button></td> }
-                    @else { <td [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> }
+                    <td [style]="estilo(c)" [title]="c.v">{{ c.v }}</td>
                   } }</tr>
               }
             </thead>
             <tbody>
               @for (f of h.filas.slice(1); track f.n; let i = $index) {
-                <tr [class.marcada]="marcada() === i" (mouseenter)="marcada.set(i)">
-                  <td class="n" [title]="'Fila ' + f.n + ' del Excel'">{{ i + 1 }}</td><td class="s">{{ conLinea() ? f.celdas[0].v : '' }}</td>
-                  @if (comparadas()[i]; as x) { <td class="e" [class.mal]="!x.igual" [title]="x.excel">{{ x.excel }}</td> }
-                  @for (c of f.celdas; track $index) { @if (!$first || !conLinea()) { <td [class.sel]="$index === columna()" [style]="estilo(c)" [title]="c.v">{{ c.v }}</td> } }
+                <tr>
+                  <td class="n" [title]="'Fila ' + f.n + ' del Excel'">{{ i + 1 }}</td>
+                  @for (c of f.celdas; track $index) { @if (!$first || !conLinea()) { <td [style]="estilo(c, errores().has(i + ',' + $index))" [title]="c.v">{{ c.v }}</td> } }
                 </tr>
               }
             </tbody>
@@ -148,7 +126,7 @@ const normal = (v: string): string => {
             <span class="cp-pestanas" role="tablist" aria-label="Archivos TXT">
               @for (a of txt()!.archivos; track a.tipo) {
                 <button type="button" role="tab" class="mf-btn" [class.mf-btn-suave]="tipo() !== a.tipo" [attr.aria-selected]="tipo() === a.tipo"
-                  (click)="tipo.set(a.tipo); elegir('')">{{ a.tipo === 'RP' ? 'Ret./Perc.' : 'Notas de crédito' }}</button>
+                  (click)="tipo.set(a.tipo); limpiar()">{{ a.tipo === 'RP' ? 'Ret./Perc.' : 'Notas de crédito' }}</button>
               }
             </span>
           }
@@ -157,7 +135,7 @@ const normal = (v: string): string => {
       </div>
       <div class="cp-cuerpo" #der (scroll)="mover(der, izq)" [attr.aria-busy]="cargando()">
         @if (actual(); as a) {
-          <pre class="cp-txt"><div class="cp-fila cp-regla" aria-hidden="true"><span class="cp-n"></span><span class="cp-n cp-s">pos.</span>@if (elegido()) {<span class="cp-e" [style.width.ch]="ancho()"></span>}<span class="cp-l">{{ regla() }}</span></div><div class="cp-fila cp-hueco"><span class="cp-n" title="Número de línea en el TXT final">Línea</span><span class="cp-n cp-s" title="Número de línea en el TXT de SAP">En SAP</span>@if (elegido(); as e) {<span class="cp-e" [style.width.ch]="ancho()">{{ e.titulo }}</span>}<span class="cp-l">{{ ayudaTxt() }}</span></div>@for (l of a.lineas; track $index) {<div class="cp-fila" [class.marcada]="tipo() === 'RP' && marcada() === $index" (mouseenter)="marcada.set($index)"><span class="cp-n">{{ $index + 1 }}</span><span class="cp-n cp-s">{{ a.sap[$index] }}</span>@if (elegido(); as e) {<span class="cp-e" [class.mal]="comparadas()[$index]?.igual === false" [style.width.ch]="ancho()">{{ l.slice(e.desde, e.desde + e.largo) }}</span><span class="cp-l">{{ l.slice(0, e.desde) }}<mark>{{ l.slice(e.desde, e.desde + e.largo) }}</mark>{{ l.slice(e.desde + e.largo) }}</span>} @else {<span class="cp-l">{{ l }}</span>}</div>}</pre>
+          <pre class="cp-txt"><div class="cp-fila cp-regla" aria-hidden="true"><span class="cp-n">pos.</span><span class="cp-l">{{ regla() }}</span></div><div class="cp-fila cp-hueco"><span class="cp-n">Línea</span><span class="cp-l cp-dato" #dato></span></div>@for (l of a.lineas; track $index) {<div class="cp-fila"><span class="cp-n">{{ $index + 1 }}</span><span class="cp-l">{{ l }}</span></div>}<span class="cp-marca" #marca hidden></span></pre>
         } @else {
           <p class="cp-cargando">{{ error() || 'Cargando el TXT final…' }}</p>
         }
@@ -172,36 +150,28 @@ export class CompararArciba {
   protected readonly cargando = signal(false);
   protected readonly error = signal('');
   protected readonly tipo = signal<'RP' | 'NC'>('RP');
-  /** La línea bajo el mouse, marcada en los dos lados (0 = primera línea). */
-  protected readonly marcada = signal<number | null>(null);
   protected readonly hoja = computed(() => this.libro()?.hojas[0] ?? null);
   protected readonly conLinea = computed(() => tieneLinea(this.hoja()));
   protected readonly actual = computed(() => this.txt()?.archivos.find((a) => a.tipo === this.tipo()) ?? null);
   protected readonly campos = computed(() => this.actual()?.campos ?? []);
-  /** El título del campo que se está comparando ('' = toda la línea). */
-  protected readonly campo = signal('');
-  protected readonly elegido = computed<CampoTxt | null>(() => this.campos().find((c) => c.titulo === this.campo()) ?? null);
-  /** En qué columna del Excel está el campo elegido. */
-  protected readonly columna = computed(() => {
-    const e = this.elegido();
-    return e && this.tipo() === 'RP' ? (this.hoja()?.filas[0]?.celdas.findIndex((c) => c.v === e.titulo) ?? -1) : -1;
+  /** Qué campo del TXT es cada columna del Excel. */
+  private readonly porColumna = computed<(CampoTxt | null)[]>(() => {
+    const campos = this.txt()?.archivos.find((a) => a.tipo === 'RP')?.campos ?? [];
+    return (this.hoja()?.filas[0]?.celdas ?? []).map((c) => campos.find((x) => x.titulo === c.v) ?? null);
   });
-  protected readonly ancho = computed(() => Math.max(this.elegido()?.largo ?? 0, this.campo().length) + 1);
-  /** El campo elegido, línea por línea: lo que dice el Excel y si es lo mismo que dice el TXT. */
-  protected readonly comparadas = computed(() => {
-    const e = this.elegido(), n = this.columna(), lineas = this.actual()?.lineas ?? [];
-    if (!e || n < 0) return [];
-    return (this.hoja()?.filas.slice(1) ?? []).map((f, i) => {
-      const excel = f.celdas[n]?.v ?? '';
-      return { excel, igual: normal(excel) === normal((lineas[i] ?? '').slice(e.desde, e.desde + e.largo)) };
-    });
+  /** Las celdas del Excel que no dicen lo mismo que el TXT, por «fila,columna». */
+  protected readonly errores = computed(() => {
+    const lineas = this.txt()?.archivos.find((a) => a.tipo === 'RP')?.lineas;
+    const mal = new Set<string>();
+    if (!lineas) return mal;
+    this.hoja()?.filas.slice(1).forEach((f, i) =>
+      this.porColumna().forEach((c, n) => {
+        if (c && normal(f.celdas[n]?.v ?? '') !== normal((lineas[i] ?? '').slice(c.desde, c.desde + c.largo))) mal.add(`${i},${n}`);
+      }),
+    );
+    return mal;
   });
-  protected readonly distintas = computed(() => this.comparadas().filter((c) => !c.igual).length);
-  protected readonly ayudaTxt = computed(() => {
-    const e = this.elegido();
-    if (e) return `«${e.titulo}» está en las posiciones ${e.desde + 1} a ${e.desde + e.largo}, marcado en amarillo.`;
-    return this.tipo() === 'RP' ? 'Cada línea está a la misma altura y con el mismo número que en el Excel.' : 'Notas de crédito: no están en el Excel de la izquierda.';
-  });
+  protected readonly distintas = computed(() => this.errores().size);
   protected readonly colores = computed(() =>
     Object.entries(this.hoja()?.colores ?? {}).map(([clave, cantidad]) => ({ clave, cantidad, ...LEYENDA[clave] })));
   /** Regla de posiciones: una marca cada 10 caracteres, para ubicar los campos del diseño de registro. */
@@ -212,12 +182,27 @@ export class CompararArciba {
     return r.slice(0, largo);
   });
   private moviendo = false;
+  private readonly izq = viewChild.required<ElementRef<HTMLElement>>('izq');
+  private readonly der = viewChild.required<ElementRef<HTMLElement>>('der');
+  private readonly dato = viewChild<ElementRef<HTMLElement>>('dato');
+  private readonly marca = viewChild<ElementRef<HTMLElement>>('marca');
+  /** Lo último que se marcó, para no repetir el trabajo mientras el mouse sigue en el mismo dato. */
+  private ultimo = '';
+  private marcados: Element[] = [];
 
   constructor() {
     // Cada vez que cambia algo del período, se vuelven a armar los dos.
     effect(() => {
       this.s.datos();
       untracked(() => void this.cargar());
+    });
+    effect(() => {
+      if (this.dato()) untracked(() => this.limpiar());
+    });
+    // Directo en la página y no en la plantilla: son miles de celdas y marcar tiene que ser inmediato.
+    afterNextRender(() => {
+      this.izq().nativeElement.addEventListener('mouseover', (e) => this.apuntarExcel(e));
+      this.der().nativeElement.addEventListener('mousemove', (e) => this.apuntarTxt(e));
     });
   }
 
@@ -236,12 +221,87 @@ export class CompararArciba {
     }
   }
 
-  protected esCampo(titulo: string): boolean {
-    return this.tipo() === 'RP' && this.campos().some((c) => c.titulo === titulo);
+  /** Con el mouse en una celda del Excel: se marca ese dato en la misma línea del TXT. */
+  private apuntarExcel(e: MouseEvent) {
+    const td = (e.target as HTMLElement).closest<HTMLTableCellElement>('tbody td:not(.n)');
+    if (!td || this.tipo() !== 'RP') return;
+    const n = td.cellIndex - 1 + (this.conLinea() ? 1 : 0);
+    this.marcar((td.parentElement as HTMLTableRowElement).sectionRowIndex, this.porColumna()[n], 'der');
   }
 
-  protected elegir(titulo: string) {
-    this.campo.set(titulo);
+  /** Y al revés: con el mouse en el TXT, se marca la celda del Excel. */
+  private apuntarTxt(e: MouseEvent) {
+    const l = (e.target as HTMLElement).closest<HTMLElement>('.cp-fila:not(.cp-regla):not(.cp-hueco) .cp-l');
+    const a = this.actual();
+    if (!l || !a) return;
+    const caja = l.getBoundingClientRect();
+    const x = ((e.clientX - caja.left) * l.offsetWidth) / caja.width - 10; // 10: el margen de la línea
+    const pos = Math.floor((x * a.largo) / (l.offsetWidth - 20));
+    const campo = a.campos.find((c) => pos >= c.desde && pos < c.desde + c.largo) ?? null;
+    if (campo) this.marcar([...l.parentElement!.parentElement!.children].indexOf(l.parentElement!) - 2, campo, 'izq');
+  }
+
+  /** Marca el dato en los dos lados y, en el otro, lo trae a la vista si quedó corrido. */
+  private marcar(linea: number, campo: CampoTxt | null | undefined, traer: 'izq' | 'der') {
+    const clave = `${linea}|${campo?.titulo}`;
+    const texto = this.actual()?.lineas[linea];
+    const marca = this.marca()?.nativeElement;
+    if (clave === this.ultimo || texto === undefined || !marca) return;
+    this.desmarcar();
+    this.ultimo = clave;
+    const izq = this.izq().nativeElement, der = this.der().nativeElement;
+    this.poner(marca.parentElement!.children[linea + 2], 'marcada');
+    marca.hidden = !campo;
+    if (campo) {
+      marca.style.top = `${44 + linea * 22}px`;
+      marca.style.setProperty('--desde', String(campo.desde));
+      marca.style.setProperty('--largo', String(campo.largo));
+      const hasta = campo.desde + campo.largo;
+      const donde = campo.largo === 1 ? `posición ${hasta}` : `posiciones ${campo.desde + 1} a ${hasta}`;
+      this.decir(`Línea ${linea + 1} · ${campo.titulo}: «${texto.slice(campo.desde, hasta).trim()}» · ${donde}`);
+      if (traer === 'der') this.aLaVista(der, marca.offsetLeft, marca.offsetWidth);
+    } else {
+      this.decir(`Línea ${linea + 1} · esa columna no va en el TXT`);
+    }
+    if (this.tipo() !== 'RP') return;
+    const tabla = izq.querySelector('table');
+    const fila = tabla?.tBodies[0].rows[linea];
+    this.poner(fila, 'marcada');
+    const n = campo ? this.porColumna().indexOf(campo) - (this.conLinea() ? 1 : 0) + 1 : 0;
+    if (n < 1) return;
+    const celda = fila?.cells[n];
+    this.poner(celda, 'dato');
+    this.poner(tabla?.tHead?.rows[1]?.cells[n], 'titulo');
+    if (celda && traer === 'izq') this.aLaVista(izq, celda.offsetLeft, celda.offsetWidth);
+  }
+
+  private aLaVista(caja: HTMLElement, x: number, ancho: number) {
+    const libre = caja.clientWidth - 52;
+    if (x < caja.scrollLeft + 60 || x + ancho > caja.scrollLeft + caja.clientWidth - 8) caja.scrollLeft = Math.max(0, x - 52 - (libre - ancho) / 2);
+  }
+
+  private poner(x: Element | undefined, clase: string) {
+    if (!x) return;
+    x.classList.add(clase);
+    this.marcados.push(x);
+  }
+
+  private desmarcar() {
+    this.marcados.forEach((x) => x.classList.remove('marcada', 'dato', 'titulo'));
+    this.marcados = [];
+  }
+
+  protected limpiar() {
+    this.desmarcar();
+    this.ultimo = '';
+    const marca = this.marca()?.nativeElement;
+    if (marca) marca.hidden = true;
+    this.decir(this.tipo() === 'RP' ? 'Pasá el mouse por un dato y se marca en los dos archivos.' : 'Notas de crédito: no están en el Excel de la izquierda.');
+  }
+
+  private decir(texto: string) {
+    const dato = this.dato()?.nativeElement;
+    if (dato) dato.textContent = texto;
   }
 
   /** Lo que se mueve de un lado se mueve igual del otro (las filas miden lo mismo). */
@@ -252,8 +312,8 @@ export class CompararArciba {
     requestAnimationFrame(() => (this.moviendo = false));
   }
 
-  protected estilo(c: CeldaExcel): string {
-    return (c.f ? `background:#${c.f};` : '') + (c.l ? `color:#${c.l};` : '') + (c.b ? 'font-weight:700;' : '')
+  protected estilo(c: CeldaExcel, mal = false): string {
+    return (mal ? 'background:#f8cbad;' : c.f ? `background:#${c.f};` : '') + (c.l ? `color:#${c.l};` : '') + (c.b ? 'font-weight:700;' : '')
       + (/^-?[\d.]+,\d\d$/.test(c.v) ? 'text-align:right;' : '');
   }
 }

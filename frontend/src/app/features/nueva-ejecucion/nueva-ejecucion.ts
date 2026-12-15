@@ -68,10 +68,14 @@ const ETAPAS = [
     .ne-botones { display: flex; gap: 8px; margin-top: auto; }
     .ne-resumen { position: sticky; top: 0; display: flex; flex-direction: column; gap: 14px; }
     .ne-lista { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 0.86rem; }
-    .ne-lista li { display: flex; align-items: center; gap: 8px; }
-    .ne-lista .si { color: var(--color-ok); }
-    .ne-lista .no { color: var(--color-tenue); }
-    .ne-etapas { margin: 0; padding-left: 20px; color: var(--color-tenue); font-size: 0.82rem; }
+    .ne-lista li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel-alt); font-weight: 600; }
+    .ne-marca { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--color-borde); color: var(--color-tenue); }
+    .ne-marca.si { background: var(--color-ok-suave); color: var(--color-ok); }
+    .ne-marca.no { background: var(--color-error-suave); color: var(--color-error); }
+    .ne-falta { color: var(--color-error-texto); font-size: 0.8rem; font-weight: 700; }
+    .ne-etapas { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; list-style: none; color: var(--color-texto); font-size: 0.84rem; }
+    .ne-etapas li { display: flex; align-items: center; gap: 10px; }
+    .ne-etapas span { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--color-info-suave); color: var(--color-acento-texto); font-size: 0.72rem; font-weight: 800; }
     .ne-sep { height: 1px; margin: 0; border: 0; background: var(--color-borde); }
   `,
   template: `
@@ -152,21 +156,24 @@ const ETAPAS = [
         <ul class="ne-lista" aria-label="Archivos">
           @for (r of ranuras; track r.tipo) {
             <li>
-              @if (archivo(r.tipo)) { <app-icono class="si" nombre="ok" [tamano]="16" /> } @else { <app-icono class="no" nombre="cerrar" [tamano]="16" /> }
+              @let e = archivo(r.tipo) ? estado(r.tipo) : 'falta';
+              <span class="ne-marca" [class.si]="e === 'listo'" [class.no]="e === 'falta' || e === 'error'" aria-hidden="true">
+                @if (e === 'leyendo') { … } @else { <app-icono [nombre]="e === 'listo' ? 'ok' : 'cerrar'" [tamano]="13" [trazo]="3" /> }</span>
               <span class="flex-1">{{ r.titulo }}</span>
-              @if (detecciones()[r.tipo]; as d) { <span class="mf-tenue">{{ d.lineas | number }} líneas</span> }
-              @else if (!archivo(r.tipo)) { <span class="mf-tenue">Falta</span> }
+              @switch (e) {
+                @case ('falta') { <span class="ne-falta">Falta</span> }
+                @case ('error') { <span class="ne-falta">Con error</span> }
+                @case ('leyendo') { <span class="mf-tenue">Leyendo…</span> }
+                @default { <span class="mf-tenue">{{ detecciones()[r.tipo]?.lineas | number }} líneas</span> }
+              }
             </li>
           }
         </ul>
-        @if (!obligatoriosOk()) {
-          <app-alerta nivel="aviso" [mensajes]="[archivo('RP') ? 'Falta el Libro Mayor.' : archivo('LM') ? 'Falta el TXT de SAP.' : 'Faltan el TXT de SAP y el Libro Mayor.']" />
-        }
         <hr class="ne-sep" />
         <div>
-          <p class="m-0 mb-1 text-sm font-bold">Qué va a hacer</p>
-          <ol class="ne-etapas">@for (e of etapas; track e) { <li>{{ e }}</li> }</ol>
-          <p class="mf-ayuda m-0 mt-2">Después revisás la conciliación, el cálculo y la clasificación, aprobás el resultado y recién ahí el bot sube el TXT final. La presentación la hace siempre una persona.</p>
+          <p class="m-0 mb-2 text-sm font-bold">Qué va a hacer</p>
+          <ol class="ne-etapas">@for (e of etapas; track e) { <li><span aria-hidden="true">{{ $index + 1 }}</span>{{ e }}</li> }</ol>
+          <p class="mf-ayuda m-0 mt-3">Después revisás y aprobás, y recién ahí el bot sube el TXT. La presentación la hace siempre una persona.</p>
         </div>
         <button type="button" class="mf-btn mf-btn-grande w-full" [disabled]="!listo()" (click)="pedirConfirmacion()">
           <app-icono nombre="iniciar" [tamano]="16" />
