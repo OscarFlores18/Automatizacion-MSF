@@ -166,11 +166,12 @@ def nueva_ddjj(antes: list[dict], despues: list[dict]) -> dict | None:
 
 def _guardar(documento: str, en: str, situacion: str, inscripcion: str | None, leido: str) -> None:
     from ..db import Sesion
+    from ..depuracion import FUENTE_BOT
     from ..servicio import verificar_contribuyente
 
     with Sesion() as s:
         verificar_contribuyente(s, documento, situacion, inscripcion or (documento if situacion == arciba.CONVENIO else None),
-                                f"AGIP e-ARCIBA (bot) · {en}", f"En AGIP figura «{leido}»", datetime.now())
+                                f"{FUENTE_BOT} · {en}", f"En AGIP figura «{leido}»", datetime.now())
 
 
 def _esperar(pagina, script: str, arg: dict, listo=bool, segundos: float = 20):
@@ -362,9 +363,13 @@ def consultar(p: Proceso, periodo_id: str, cuits: list[dict], aunque_haya_ddjj: 
             _abrir_carga(pagina, nueva)
             navegador.guardar_captura(pagina, "earciba-consulta-detalle")
             fallas_seguidas = 0
+            # Se ve en pantalla mientras busca: por cuál va y qué fue encontrando.
+            p.resultado = {"busqueda": {"hechos": 0, "total": len(cuits), "documento": "", "razon_social": ""},
+                           "corregidos": corregidos, "sin_resolver": sin_resolver}
             for n, c in enumerate(cuits, start=1):
                 p.seguir()
                 documento = c["documento"]
+                p.resultado["busqueda"].update(documento=documento, razon_social=c.get("razon_social", ""))
                 p.avance(f"{PASOS[6]}: {n} de {len(cuits)} · {documento}", 7, total)
                 ing_brutos, nro = _buscar_cuit(pagina, nueva, documento)
                 if n == 1:
@@ -390,6 +395,7 @@ def consultar(p: Proceso, periodo_id: str, cuits: list[dict], aunque_haya_ddjj: 
                         sin_resolver.append({"documento": documento, "razon_social": c.get("razon_social", ""),
                                              "leido": ing_brutos or "", "motivo": str(e)})
                         p.anotar(f"{documento}: {e}", "aviso")
+                p.resultado["busqueda"]["hechos"] = n
                 p.esperar(PAUSA)
         finally:
             try:
@@ -414,4 +420,5 @@ def consultar(p: Proceso, periodo_id: str, cuits: list[dict], aunque_haya_ddjj: 
                 except Exception:  # noqa: BLE001 - puede que el navegador ya esté cerrado
                     pass
         p.anotar(f"Listo: {len(corregidos)} corregidos y {len(sin_resolver)} sin resolver. La DDJJ no se presentó.", "ok")
-        return {"estado": "con_pendientes" if quedo else "terminado", "ddjj": nueva["nombre"], "corregidos": corregidos, "sin_resolver": sin_resolver}
+        return {"estado": "con_pendientes" if quedo else "terminado", "ddjj": nueva["nombre"],
+                "busqueda": p.resultado["busqueda"], "corregidos": corregidos, "sin_resolver": sin_resolver}

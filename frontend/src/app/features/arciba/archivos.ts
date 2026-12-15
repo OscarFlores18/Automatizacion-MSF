@@ -31,7 +31,7 @@ import { CompararArciba } from './comparar';
             <p class="mf-sub mt-1">Quedan {{ d.totales.lineas_rp | number }} líneas · {{ d.totales.final_rp | number: '1.2-2' }}. El TXT de SAP y el Libro Mayor que cargaste no se tocan:
               estos son archivos nuevos, y el TXT final se arma campo por campo en el formato de AGIP (no es una exportación del Excel).</p>
             @if (d.impedimentos.length) {
-              <p class="mt-1"><span class="mf-badge mf-badge-aviso">Borrador</span> Quedan {{ d.impedimentos.length }} cosas por resolver: se pueden revisar, pero todavía no se pueden aprobar.</p>
+              <p class="mt-1"><span class="mf-badge mf-badge-aviso">Borrador</span> Quedan {{ d.impedimentos.length }} cosas por resolver: se pueden revisar, y se resuelven en el paso Aprobación.</p>
             }
           </section>
           <app-arciba-comparar />

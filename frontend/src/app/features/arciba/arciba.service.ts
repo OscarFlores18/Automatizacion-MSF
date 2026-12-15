@@ -106,6 +106,15 @@ export class ArcibaService {
     );
   }
 
+  /** Una línea con error de formato: pasar el IVA a Otros conceptos, dejarla como está o deshacer (null). */
+  resolverLinea(clave: string, accion: 'mover' | 'dejar' | null) {
+    return this.cambiar(() => this.api.put(`${this.base}/depuracion/resolver/linea`, { clave, accion }));
+  }
+
+  resolverDescuento(accion: 'propuesta' | 'nada' | 'actual' | 'deshacer') {
+    return this.cambiar(() => this.api.put(`${this.base}/depuracion/resolver/descuento`, { accion }));
+  }
+
   aprobar() {
     return this.cambiar(() => this.api.post(`${this.base}/depuracion/aprobar`, {}), 'El TXT final quedó aprobado.');
   }
@@ -162,9 +171,9 @@ export class ArcibaService {
   }
 
   /** El bot busca en AGIP los CUIT de los 1. */
-  async consultarAgip(aunqueHayaDdjj = false): Promise<boolean> {
+  async consultarAgip(aunqueHayaDdjj = false, deNuevo = false): Promise<boolean> {
     try {
-      await this.api.post(`${this.base}/earciba/consultar-cuit`, { aunque_haya_ddjj: aunqueHayaDdjj });
+      await this.api.post(`${this.base}/earciba/consultar-cuit`, { aunque_haya_ddjj: aunqueHayaDdjj, de_nuevo: deNuevo });
       this.toast.info('Búsqueda en AGIP iniciada', 'Mirá en esta pantalla cómo va.');
       return true;
     } catch (e) {

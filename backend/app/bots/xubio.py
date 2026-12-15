@@ -1,12 +1,12 @@
 """Xubio: baja el Libro Mayor del mes. SOLO LEE: no crea, no guarda ni modifica nada.
 
-Recorrido pedido: Contabilidad → Libro Mayor → filtros (fechas del mes; cuentas Impuesto al
-débito e Impuesto al crédito) → Aplicar → exportar a Excel.
+Recorrido: Contabilidad → Libro Mayor → «Elige los filtros» (fechas del mes; cuentas Impuesto al
+débito e Impuesto al crédito) → Aceptar → Acciones → Exportar → Exportar a Excel.
 
-El ingreso y el cambio de empresa siguen los del bot de «Control de Facturas». La pantalla del
-Libro Mayor todavía no se vio: se supone que es como la de los libros de IVA (un iframe con
-fechas, «Aplicar» y el botón de exportar). Si no coincide, el bot guarda una captura, frena y lo
-dice.
+El ingreso y el cambio de empresa siguen los del bot de «Control de Facturas». Los nombres de la
+pantalla del Libro Mayor salen de la captura del 15/12/2026 y del código público de Xubio
+(https://xubio.com/NXV/general/: fafwebreport.js, fafWidgetSelector.js, fafCommonWidgets.js,
+libroMayorNXVLinkEstadoResultados.js). Si algo no coincide, guarda una captura, frena y lo dice.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from .. import ajustes, cuenta, debito_credito
+from ..mayor import MayorInvalido
 from ..planilla import _normalizar
 from ..procesos import Proceso
 from ..servicio import ErrorDeUso
@@ -32,7 +33,9 @@ PASOS = ["Abrir Chrome", "Entrar a Xubio", "Elegir la empresa", "Contabilidad �
 TITULO = "Libro Mayor de Xubio"
 _EMPRESA = "#resaltarCompania"
 _SOCIETARIO = re.compile(r"\b(s a s|s a|sas|sa|s r l|srl)\b")
-_DESDE, _HASTA = "fechaDesdeControl", "fechaHastaControl"
+_FILTROS = "#FAFWebReportFilterPopupDiv"  # la ventana «Elige los filtros»
+_DESDE, _HASTA, _CUENTA = (f"{_FILTROS} .widget[name='wdg_p_{n}']" for n in ("FechaDesde", "FechaHasta", "CuentaReportCode"))
+_LISTA = ".fafselector"  # la lista de cuentas que abre el «+»
 
 
 def _nombre(texto: str) -> str:
@@ -118,8 +121,8 @@ def _no_coincide(pagina, p: Proceso, que: str) -> Frenado:
                    "con eso se ajusta el bot.")
 
 
-def _abrir_mayor(pagina, p: Proceso):
-    """Va al Libro Mayor por el enlace del menú. Devuelve el marco que tiene los filtros."""
+def _abrir_mayor(pagina, p: Proceso) -> None:
+    """Va al Libro Mayor por el enlace del menú y espera la ventana «Elige los filtros»."""
     from playwright.sync_api import Error
 
     enlace = pagina.locator("a").filter(has_text=re.compile(r"^\s*Libro\s+Mayor\s*$", re.I)).first
@@ -133,65 +136,93 @@ def _abrir_mayor(pagina, p: Proceso):
     if not es_de_xubio(destino) or destino.split("#")[0] == pagina.url.split("#")[0]:
         raise _no_coincide(pagina, p, "«Libro Mayor» no tiene un enlace para abrirlo")
     pagina.goto(destino, wait_until="domcontentloaded", timeout=60_000)
-    fin = time.monotonic() + 60
-    while time.monotonic() < fin:
-        p.seguir()
-        for marco in pagina.frames:
-            try:
-                if es_de_xubio(marco.url) and marco.locator(f"input[formcontrolname='{_DESDE}']:visible").count():
-                    return marco
-            except Error as e:  # el marco se está recargando
-                if navegador.cerrado(e):
-                    raise
-        pagina.wait_for_timeout(500)
-    raise _no_coincide(pagina, p, "no encontré los filtros de fecha")
+    dia = pagina.locator(f"{_DESDE} input[name='day']")
+    try:
+        dia.or_(pagina.locator("#FAFWebReportFiltersLink")).first.wait_for(timeout=60_000)
+        pagina.wait_for_timeout(1500)  # la ventana de filtros se abre sola al rato
+        if not dia.is_visible():
+            seguro.clic(pagina.locator("#FAFWebReportFiltersLink"), "Filtros")
+        dia.wait_for(timeout=20_000)
+    except Error as e:
+        if navegador.cerrado(e):
+            raise
+        raise _no_coincide(pagina, p, "no se abrió la ventana «Elige los filtros»") from e
 
 
-def _poner_fecha(marco, campo: str, valor: str) -> None:
-    marco.locator(f"input[formcontrolname='{campo}']").evaluate(
-        "(n, v) => { n.value = v; n.dispatchEvent(new Event('input', {bubbles: true})); n.dispatchEvent(new Event('change', {bubbles: true})); }", valor)
+def _poner_fecha(pagina, p: Proceso, donde: str, fecha: str) -> None:
+    """La fecha va en tres casilleros. Se controla que haya quedado la que se puso."""
+    partes = dict(zip(("day", "month", "year"), fecha.split("/")))
+    for nombre, valor in partes.items():
+        pagina.locator(f"{donde} input[name='{nombre}']").fill(valor)
+    pagina.locator(f"{donde} input[name='year']").blur()
+    quedo = {n: pagina.locator(f"{donde} input[name='{n}']").input_value() for n in partes}
+    if quedo != partes or pagina.locator(f"{donde} .invalidDate").count():
+        raise _no_coincide(pagina, p, f"la fecha {fecha} no quedó bien puesta")
 
 
-def _marcar_cuentas(pagina, marco) -> set[str]:
-    """Marca las dos cuentas en el filtro. Devuelve cuáles encontró (vacío = no hay un filtro así)."""
-    listas = marco.locator("mat-select")
-    for i in range(listas.count()):
-        listas.nth(i).click(timeout=5000)
-        pagina.wait_for_timeout(500)
-        opciones = marco.locator("mat-option")
-        suyas = {n: debito_credito.cuenta_de(t) for n, t in enumerate(opciones.all_inner_texts())}
-        halladas = {c for c in suyas.values() if c}
-        if halladas:
-            for n, c in suyas.items():
-                if c and opciones.nth(n).get_attribute("aria-selected") != "true":
-                    opciones.nth(n).evaluate("n => n.click()")
-        pagina.keyboard.press("Escape")
-        pagina.wait_for_timeout(300)
-        if halladas:
-            return halladas
-    return set()
+def elegir_cuentas(filas: list[list[str]]) -> dict[str, int]:
+    """De la lista de cuentas (las celdas de cada fila), cuál es cada una. Si hay más de una
+    candidata y ninguna se llama exactamente así, no se decide: queda afuera."""
+    elegidas = {}
+    for clave, nombre in debito_credito.CUENTAS.items():
+        iguales = [n for n, celdas in enumerate(filas) if any(_normalizar(c) == _normalizar(nombre) for c in celdas)]
+        parecidas = [n for n, celdas in enumerate(filas) if debito_credito.cuenta_de(" ".join(celdas)) == clave]
+        candidatas = iguales or parecidas
+        if len(candidatas) == 1:
+            elegidas[clave] = candidatas[0]
+    return elegidas
 
 
-def _exportar(pagina, p: Proceso, marco, desde: str, hasta: str) -> bytes:
-    _poner_fecha(marco, _DESDE, desde)
-    _poner_fecha(marco, _HASTA, hasta)
-    if _marcar_cuentas(pagina, marco) == set(debito_credito.CUENTAS):
-        p.anotar(f"Filtros: {desde} al {hasta}, Impuesto al débito e Impuesto al crédito.", "ok")
-    else:
-        p.anotar(f"Filtros: {desde} al {hasta}. No encontré las dos cuentas en el filtro: al leer el Excel se usan solo esas.", "aviso")
-    seguro.clic(marco.locator("button:has-text('Aplicar')").first, "Aplicar")
-    boton, vacio = marco.locator('[id="exportar aut_exportar"]'), marco.get_by_text("No hay registros para mostrar")
-    fin = time.monotonic() + 180
-    while not (boton.count() and boton.is_enabled()):
-        p.seguir()
-        if vacio.count() and vacio.first.is_visible():
-            raise ErrorDeUso(f"Xubio dice que no hay registros del {desde} al {hasta}.")
-        if time.monotonic() > fin:
-            raise _no_coincide(pagina, p, "no apareció el botón para exportar")
-        pagina.wait_for_timeout(500)
-    p.avance(PASOS[5], 6, len(PASOS))
-    with pagina.expect_download(timeout=120_000) as descarga:
-        seguro.clic(boton)
+def _marcar_cuentas(pagina, p: Proceso) -> None:
+    """«+» de Cuenta → marcar las dos → Aceptar."""
+    boton = pagina.locator(f"{_CUENTA} a.action").first
+    boton.dispatch_event("mousedown")  # Xubio abre la lista al apretar, no al soltar
+    filas = pagina.locator(f"{_LISTA} tr[recordid]")
+    filas.first.wait_for(timeout=60_000)
+    textos = filas.evaluate_all("fs => fs.map(f => [...f.cells].map(c => (c.textContent || '').trim()).filter(Boolean))")
+    elegidas = elegir_cuentas(textos)
+    if faltan := [n for c, n in debito_credito.CUENTAS.items() if c not in elegidas]:
+        parecidas = [" ".join(t) for t in textos if re.search(r"d[eé]bito|cr[eé]dito", " ".join(t), re.I)]
+        raise _no_coincide(pagina, p, f"en la lista de cuentas no encontré una sola que sea {' ni '.join(f'«{f}»' for f in faltan)}"
+                                      f" (parecidas: {', '.join(parecidas[:8]) or 'ninguna'})")
+    for n in elegidas.values():
+        casilla = filas.nth(n).locator("input[type=checkbox]")
+        if not casilla.count():
+            raise _no_coincide(pagina, p, "la lista de cuentas no deja marcar más de una")
+        if not casilla.is_checked():
+            filas.nth(n).locator(".caption").click()
+    marcadas = filas.evaluate_all("fs => fs.map((f, n) => f.querySelector('input[type=checkbox]').checked ? n : -1).filter(n => n >= 0)")
+    if sorted(marcadas) != sorted(elegidas.values()):
+        raise _no_coincide(pagina, p, "no quedaron marcadas solo las dos cuentas")
+    seguro.clic(pagina.locator(f"{_LISTA} .botonera a").filter(has_text="Aceptar").first, "Aceptar")
+    pagina.locator(_LISTA).wait_for(state="detached", timeout=10_000)
+    if not pagina.locator(f"{_CUENTA} input").first.input_value().strip():
+        raise _no_coincide(pagina, p, "el filtro Cuenta quedó vacío")
+
+
+def _filtrar(pagina, p: Proceso, desde: str, hasta: str) -> None:
+    _poner_fecha(pagina, p, _DESDE, desde)
+    _poner_fecha(pagina, p, _HASTA, hasta)
+    _marcar_cuentas(pagina, p)
+    p.anotar(f"Filtros: {desde} al {hasta}, Impuesto al débito e Impuesto al crédito.", "ok")
+    navegador.guardar_captura(pagina, "xubio-filtros")
+    seguro.clic(pagina.locator(f"{_FILTROS} a.btnFilterAcep"), "Aceptar")
+    pagina.locator(f"{_DESDE} input[name='day']").wait_for(state="hidden", timeout=30_000)
+
+
+def _exportar(pagina, p: Proceso) -> bytes:
+    """Acciones → Exportar → Exportar a Excel."""
+    acciones = pagina.locator("a.agrupador:visible").filter(has_text="Acciones").first
+    acciones.wait_for(timeout=180_000)
+    pagina.locator("#div_loading").wait_for(state="hidden", timeout=180_000)
+    p.seguir()
+    exportar = pagina.locator("a[botonid='Exportar']:visible").first
+    if not exportar.count():
+        seguro.clic(acciones, "Acciones")
+    seguro.clic(exportar, "Exportar")
+    excel = pagina.locator("li:visible").filter(has_text=re.compile(r"^\s*Exportar a Excel\s*$", re.I)).first
+    with pagina.expect_download(timeout=300_000) as descarga:
+        seguro.clic(excel, "Exportar a Excel")
     return Path(descarga.value.path()).read_bytes()
 
 
@@ -209,15 +240,25 @@ def bajar_mayor(p: Proceso, periodo: str) -> dict:
         elegir_empresa(pagina, p)
         p.seguir()
         p.avance(PASOS[3], 4, total)
-        marco = _abrir_mayor(pagina, p)
-        p.avance(PASOS[4], 5, total)
+        _abrir_mayor(pagina, p)
+        p.seguir()
         try:
-            contenido = _exportar(pagina, p, marco, fechas["fecha_desde"], fechas["fecha_hasta"])
+            p.avance(PASOS[4], 5, total)
+            _filtrar(pagina, p, fechas["fecha_desde"], fechas["fecha_hasta"])
+            p.seguir()
+            p.avance(PASOS[5], 6, total)
+            contenido = _exportar(pagina, p)
         except Error as e:
             if navegador.cerrado(e):
                 raise
             raise _no_coincide(pagina, p, "la pantalla no es como se esperaba") from e
-    nombre = f"libro mayor imp debito y credito {debito_credito.nombre_mes(periodo)}.xlsx"
-    r = debito_credito.cargar(periodo, "mayor", nombre, contenido, origen="Bot de Xubio")
+    nombre = f"libro mayor imp debito y credito {debito_credito.nombre_mes(periodo)}.{'xls' if contenido[:4] == debito_credito.XLS else 'xlsx'}"
+    try:
+        r = debito_credito.cargar(periodo, "mayor", nombre, contenido, origen="Bot de Xubio")
+    except MayorInvalido:
+        # El Excel que bajó se guarda: con eso se ve qué trae.
+        navegador.CAPTURAS.mkdir(parents=True, exist_ok=True)
+        (navegador.CAPTURAS / f"mayor-xubio-{periodo}-sin-leer.xls").write_bytes(contenido)
+        raise
     p.anotar(f"Libro Mayor cargado: {len(r['movimientos'])} movimientos. En Xubio no se cambió nada.", "ok")
     return {"movimientos": len(r["movimientos"])}

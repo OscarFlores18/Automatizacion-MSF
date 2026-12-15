@@ -1,15 +1,15 @@
-"""ARCIBA como app de prueba de Windows (igual que ModuloNuevo, más simple).
+"""Control Tributario como app de Windows (igual que Control de Facturas).
 
 Un solo proceso: FastAPI corre en un hilo en 127.0.0.1 y además sirve el build de
 Angular; pywebview abre una ventana propia (WebView2, el motor de Edge que ya trae
 Windows) apuntando a ese servidor. Al cerrar la ventana se apaga el servidor.
 
-Es una copia de PRUEBA: guarda todo aparte, en Documentos\\ARCIBA-prueba (base,
-TXT subidos y archivos generados), y la cuenta de AGIP con otro nombre en el
-Administrador de credenciales. No toca los datos de la página (backend\\datos).
+Guarda todo en Documentos\\Control Tributario (base, archivos subidos y generados), aparte
+de la versión de desarrollo (backend\\datos). Las credenciales son las mismas: están en el
+Administrador de credenciales de Windows, así que no hay que cargarlas de nuevo en esta PC.
 
     Desde el código:  .venv\\Scripts\\python desktop.py   (antes: cd frontend; npx ng build)
-    Empaquetada:      .\\build_app.ps1  ->  dist\\ARCIBA-prueba\\ARCIBA-prueba.exe
+    Empaquetada:      .\\build_app.ps1  ->  dist\\ControlTributario-Setup.exe
 """
 
 from __future__ import annotations
@@ -22,17 +22,18 @@ import time
 import urllib.request
 from pathlib import Path
 
-TITULO = "ARCIBA (prueba)"
+TITULO = "Control Tributario"
 ESPERA_MAX_S = 60
 # Si ya existe, hay otra ventana abierta: se la trae al frente en vez de abrir otra.
-MUTEX = "Local\\ARCIBA-prueba-una-sola-ventana"
+MUTEX = "Local\\ControlTributario-una-sola-ventana"
 # Siempre el mismo puerto: la ventana guarda lo del navegador (el recorrido ya visto)
 # por dirección; con un puerto distinto en cada apertura se perdería.
 PUERTOS_FIJOS = (48527, 48528, 48529)
 
 EMPAQUETADA = getattr(sys, "frozen", False)
 RAIZ = Path(__file__).resolve().parent
-CARPETA = Path.home() / "Documents" / "ARCIBA-prueba"
+# CONTROL_TRIBUTARIO_CARPETA: para probarla sin tocar los datos de verdad.
+CARPETA = Path(os.environ.get("CONTROL_TRIBUTARIO_CARPETA") or Path.home() / "Documents" / "Control Tributario")
 
 PANTALLA_CARGA = """<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><style>
@@ -47,8 +48,8 @@ PANTALLA_CARGA = """<!doctype html>
   @keyframes g{to{transform:rotate(360deg)}}
 </style></head><body>
   <div class="r"></div>
-  <h1>ARCIBA</h1>
-  <p>Abriendo la app de prueba…</p>
+  <h1>Control Tributario</h1>
+  <p>Abriendo…</p>
 </body></html>"""
 
 
@@ -62,7 +63,6 @@ def _pagina() -> Path:
 def _preparar_entorno() -> None:
     """Antes de importar el backend: de acá saca la carpeta de datos y la página."""
     os.environ["ARCIBA_DATOS"] = str(CARPETA / "datos")
-    os.environ["ARCIBA_CUENTA"] = "ARCIBA prueba - AGIP"
     os.environ["ARCIBA_PAGINA"] = str(_pagina())
     if not EMPAQUETADA:
         sys.path.insert(0, str(RAIZ / "backend"))
@@ -148,7 +148,7 @@ class _Backend:
             import uvicorn
             from app.main import app
         except Exception as exc:  # noqa: BLE001 - sin consola, se avisa y se cierra
-            _avisar_error(f"No se pudo iniciar ARCIBA.\n\n{exc}")
+            _avisar_error(f"No se pudo iniciar Control Tributario.\n\n{exc}")
             ventana.destroy()
             return
 
@@ -160,7 +160,7 @@ class _Backend:
         self.hilo = threading.Thread(target=self.servidor.run, name="uvicorn", daemon=True)
         self.hilo.start()
         if not _esperar(url, self.hilo.is_alive):
-            _avisar_error(f"No se pudo iniciar ARCIBA en {url}.")
+            _avisar_error(f"No se pudo iniciar Control Tributario en {url}.")
             ventana.destroy()
             return
         ventana.load_url(url)
@@ -187,7 +187,7 @@ def main() -> int:
 
     backend = _Backend()
     ventana = webview.create_window(
-        TITULO, html=PANTALLA_CARGA, width=1280, height=820, min_size=(900, 600), text_select=True
+        TITULO, html=PANTALLA_CARGA, width=1280, height=820, min_size=(900, 600), maximized=True, text_select=True
     )
     # private_mode=False: lo que guarda la página (el recorrido ya visto) dura entre aperturas.
     webview.start(backend.arrancar, ventana, private_mode=False, storage_path=str(CARPETA / "webview"))

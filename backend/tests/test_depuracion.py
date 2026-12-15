@@ -288,3 +288,81 @@ def test_excel_de_cada_paso_y_vista_previa(api):
         ini += largo
     col = hojas[0]["titulos"]["celdas"].index(next(c for c in hojas[0]["titulos"]["celdas"] if c["v"] == "Nro comprobante"))
     assert [f["celdas"][col]["v"] for f in hojas[0]["filas"][1:]] == [l[ini:ini + 16] for l in txt]
+
+
+def test_lo_que_traba_se_decide_en_aprobacion_y_se_puede_deshacer(api, monkeypatch):
+    """Sin combinación exacta y con un IVA que no va: la persona decide, los OK siguen valiendo y se aprueba."""
+    from app import cuenta
+
+    url = crear(api)
+    cliente = {"documento": CUIT_CLIENTE, "inscripcion_ib": CUIT_CLIENTE, "razon_social": CLIENTE}
+
+    def percepcion(numero, sujeto, total, **cambios):
+        return operacion(numero, total, iva=imp("0.00"), monto_sujeto=imp(sujeto), monto_comprobante=imp(sujeto), **cambios)
+
+    subir(api, url, "RP", rp(), percepcion(11, "58000.00", "1450.00", **cliente), percepcion(12, "1600.00", "40.00", **cliente),
+          percepcion(13, "12000.00", "300.00", **cliente),
+          rp(tipo_comprobante="09", letra=" ", tipo_operacion="1", certificado="1".zfill(16)))  # con 210 de IVA y sin letra
+    assert api.put(f"{url}/archivos/LM", params={"nombre": "m.xlsx"}, content=excel(MAYOR)).status_code == 200
+    api.put(f"{url}/mayor/pago", json={"fila": 5})
+    for paso in ("conciliacion", "calculo", "clasificacion", "archivos"):
+        assert api.post(f"{url}/depuracion/revision/{paso}").status_code == 200
+
+    def ver():
+        return api.get(f"{url}/depuracion").json()
+
+    d = ver()
+    assert d["descuento"]["estado"] == "sin_combinacion" and d["descuento"]["objetivo"] == "1510.00"
+    assert d["descuento"]["propuesta"] == {"indices": [1, 2], "lineas": [2, 3], "suma": "1490.00", "diferencia": "20.00"}
+    (linea,) = d["lineas_con_error"]
+    assert linea["linea"] == 5 and linea["se_puede_mover"] and linea["decision"] is None and len(d["impedimentos"]) == 2
+
+    descuento, resolver = f"{url}/depuracion/resolver/descuento", f"{url}/depuracion/resolver/linea"
+    assert api.put(descuento, json={"accion": "propuesta"}).status_code == 204
+    assert api.put(resolver, json={"clave": linea["clave"], "accion": "mover"}).status_code == 204
+    d = ver()
+    assert d["impedimentos"] == [] and all(r["vigente"] for r in d["revision"].values())
+    assert d["lineas_con_error"][0]["decision"] == "mover" and d["totales"]["lineas_rp"] == 3
+    r = arciba.separar(api.get(f"{url}/depuracion/archivo/txt").content.decode().splitlines()[-1], "RP")
+    assert (r["iva"], r["otros_conceptos"], r["monto_sujeto"], r["total"]) == tuple(imp(x) for x in ("0.00", "210.00", "1000.00", "25.00"))
+    assert api.post(f"{url}/depuracion/aprobar").json()["vigente"]
+
+    # Aun aprobado, el bot no sube nada: «Eliminar» de e-ARCIBA borra la DDJJ entera.
+    monkeypatch.setattr(cuenta, "leer", lambda nombre: {"usuario": "prueba"})
+    r = api.post(f"{url}/earciba/cargar", json={"ensayo": False})
+    assert r.status_code == 409 and "apagada" in r.json()["detail"]
+
+    # Deshacer: vuelve a faltar y la aprobación deja de valer. «Dejar» también destraba, sin cambiar la línea.
+    api.put(resolver, json={"clave": linea["clave"], "accion": None})
+    d = ver()
+    assert len(d["impedimentos"]) == 1 and not d["aprobacion"]["vigente"]
+    api.put(resolver, json={"clave": linea["clave"], "accion": "dejar"})
+    assert ver()["impedimentos"] == []
+    # Elegir otras líneas después: lo aceptado era para otra diferencia. Y pasarse no se acepta.
+    api.put(f"{url}/depuracion/descuento", json={"indices": [1, 2, 3]})
+    assert len(ver()["impedimentos"]) == 1
+    r = api.put(descuento, json={"accion": "actual"})
+    assert r.status_code == 409 and "de más" in r.json()["detail"]
+    assert api.put(descuento, json={"accion": "nada"}).status_code == 204
+    d = ver()
+    assert d["impedimentos"] == [] and d["descuento"]["diferencia"] == "1510.00"
+    assert api.put(resolver, json={"clave": "otra", "accion": "dejar"}).status_code == 409
+
+
+def test_la_mas_cercana_sin_pasarse_y_exacta_con_muchas_lineas():
+    from decimal import Decimal as D
+
+    importes = [(i, D(i + 1) * 3) for i in range(24)]
+    claves, suma = depuracion.mas_cercana(importes, D("100"))
+    assert suma == 99 and sum(dict(importes)[c] for c in claves) == 99
+    assert depuracion.mas_cercana(importes, D("2")) is None
+    exacta = depuracion.combinacion_exacta(importes, D("300"))  # todas: 900; con 24 antes no se probaban
+    assert sum(dict(importes)[c] for c in exacta) == 300
+
+
+def test_vista_del_txt_dice_donde_esta_cada_campo(api):
+    url = preparar(api)
+    a = api.get(f"{url}/depuracion/txt-final-vista").json()["archivos"][0]
+    letra = next(c for c in a["campos"] if c["titulo"] == "Letra")
+    assert [x[letra["desde"]:letra["desde"] + letra["largo"]] for x in a["lineas"]] == ["A"] * 5
+    assert len(a["sap"]) == 5 and sum(c["largo"] for c in a["campos"]) == 226

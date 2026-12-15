@@ -82,10 +82,10 @@ def captura(carpeta: str, archivo: str) -> Path | None:
     return ruta if ruta.is_file() else None
 
 
-def guardar_captura(pagina, nombre: str) -> Path:
+def guardar_captura(pagina, nombre: str, entera: bool = True) -> Path:
     """Captura y HTML de la pantalla actual, para revisar después qué vio el bot."""
     carpeta = CAPTURAS / f"{datetime.now():%Y-%m-%d_%H%M%S}"
     carpeta.mkdir(parents=True, exist_ok=True)
-    pagina.screenshot(path=str(carpeta / f"{nombre}.png"), full_page=True)
+    pagina.screenshot(path=str(carpeta / f"{nombre}.png"), full_page=entera)
     (carpeta / f"{nombre}.html").write_text(pagina.content(), encoding="utf-8")
     return carpeta

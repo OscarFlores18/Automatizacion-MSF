@@ -60,39 +60,51 @@ Lo que falta:
   sube el TXT dice «Enviar» (no es presentar); el freno lo bloquea y habrá que permitir solo ese.
 - **Consulta de la situación de cada CUIT**: falta ver en qué servicio de AGIP está.
 
-## App de prueba (ventana propia)
+## App de escritorio (Control Tributario)
 
-Como en ModuloNuevo: la misma página en una ventana de Windows, sin terminales ni navegador.
+La misma página en una ventana de Windows, sin terminales ni navegador.
 
 ```powershell
 .\build_app.ps1
 ```
 
-Arma `dist\ARCIBA-prueba\ARCIBA-prueba.exe`, con el ícono de `assets\icono.ico`.
+Arma `dist\ControlTributario-Setup.exe` (con Inno Setup 6) y la carpeta `dist\ControlTributario`.
 Desde el código, sin armar el .exe: `cd frontend; npx ng build`, y después
 `.venv\Scripts\python desktop.py`.
 
-### Instalarla en otra PC
+- **Instalar o actualizar:** doble clic en el instalador. No pide administrador y deja el ícono en
+  el Escritorio y en el menú Inicio. Una versión nueva se instala encima de la anterior.
+- **Datos:** quedan en `Documentos\Control Tributario` y no se tocan al actualizar ni al desinstalar.
+  La primera vez, `build_app.ps1` copia ahí lo cargado en `backend\datos`; desde entonces van
+  por separado: lo que se carga en la app no aparece en la versión de desarrollo, ni al revés.
+- **Credenciales:** son las del Administrador de credenciales de Windows, las mismas que usa la
+  versión de desarrollo en esta PC.
 
-En la otra PC no hace falta Python ni Node: todo va adentro de la carpeta.
+### Publicar una versión
 
-1. Copiar la carpeta `dist\ARCIBA-prueba` entera (no solo el .exe) a la otra PC, por ejemplo a
-   `C:\Programas\ARCIBA-prueba`.
-2. Abrir `ARCIBA-prueba.exe`. Para tenerla a mano: clic derecho en el .exe → **Mostrar más
-   opciones** → **Enviar a** → **Escritorio (crear acceso directo)**.
-3. Si Windows muestra «Windows protegió su PC» (pasa con los .exe nuevos sin firma): **Más
-   información** → **Ejecutar de todas formas**. Solo la primera vez.
-4. Necesita WebView2, que ya viene con Windows 10 y 11. Si la ventana queda en blanco, instalar
+Como en Control de Facturas, con los releases de GitHub:
+
+1. Subir el número de `VERSION` (por ejemplo, de `1.0.0` a `1.0.1`), commitear y subir a `develop`.
+2. `.\build_app.ps1`. Al terminar muestra el enlace para crear el release ya completo.
+3. Abrir el enlace, arrastrar `dist\ControlTributario-Setup.exe`, escribir qué cambió y **Publish release**.
+
+Al abrirse, la app busca el último release. Si es más nuevo, muestra arriba «↑ Versión X»; con
+**Actualizar ahora** lo baja, comprueba que sea el publicado (SHA-256), lo instala encima y se vuelve
+a abrir. No actualiza mientras trabaja un bot. El archivo tiene que llamarse exactamente
+`ControlTributario-Setup.exe` y el release no puede quedar como borrador ni como «pre-release».
+El repositorio es público: cualquiera puede bajar el instalador, que no lleva datos ni credenciales.
+
+### En otra PC
+
+Se lleva solo `ControlTributario-Setup.exe`: no hace falta Python ni Node. Hacen falta:
+
+1. Google Chrome, para los bots.
+2. WebView2, que ya viene con Windows 10 y 11. Si la ventana queda en blanco, instalar
    «Microsoft Edge WebView2 Runtime» desde la página de Microsoft.
-5. Cargar las credenciales en **Configuración**: cada PC tiene su propio Administrador de
-   credenciales, así que no viajan con la carpeta.
+3. Cargar las credenciales en la app: no viajan con el instalador.
 
-Para actualizarla, se cierra la app y se reemplaza la carpeta: los datos no se pierden, porque
-están en `Documentos\ARCIBA-prueba` y no en la carpeta de la app.
-
-Es una copia **aparte**: guarda todo en `Documentos\ARCIBA-prueba` y las credenciales
-con otro nombre («ARCIBA prueba - AGIP», «… - ARBA», etc.), así que no toca los períodos ni las cuentas
-de la página. Para empezar de cero, se borra esa carpeta con la app cerrada.
+Si Windows muestra «Windows protegió su PC» (pasa con los .exe sin firma): **Más información** →
+**Ejecutar de todas formas**.
 
 ## Uso
 

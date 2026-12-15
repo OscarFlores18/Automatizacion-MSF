@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import ajustes, arciba, cuenta, debito_credito, ejecucion, mayor, percepciones, planilla, procesos, retenciones, servicio
+from . import actualizacion, ajustes, arciba, cuenta, debito_credito, ejecucion, mayor, percepciones, planilla, procesos, retenciones, servicio, version
 from .db import Contribuyente, Periodo, Sesion, crear_tablas, sesion
 from .excel import armar_a_corregir, armar_excel
 
@@ -79,6 +79,28 @@ def paginar(filas: list, pagina: int) -> dict:
 @app.get("/api/salud")
 def salud():
     return {"ok": True}
+
+
+@app.get("/api/version")
+def ver_version():
+    return {"version": version.VERSION, "compilado": version.COMPILADO}
+
+
+@app.get("/api/actualizacion")
+def buscar_actualizacion():
+    """¿Hay un release más nuevo en GitHub? Sin internet, dice que no."""
+    return actualizacion.buscar()
+
+
+@app.get("/api/actualizacion/estado")
+def estado_actualizacion():
+    return actualizacion.estado()
+
+
+@app.post("/api/actualizacion/instalar")
+def instalar_actualizacion():
+    p = procesos.actual()
+    return actualizacion.instalar(hay_proceso=bool(p and p.estado == "corriendo"))
 
 
 # --- Configuración: credenciales (para los bots) y ajustes ------------------------------
@@ -288,6 +310,10 @@ def recorrer_arba_percepciones(periodo: str = Query(pattern=r"^\d{7}$")):
 # --- Débito y Crédito (Xubio + ARCA) -----------------------------------------------------------
 
 
+class OtroMes(BaseModel):
+    periodo: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
 class BancoDeMovimiento(BaseModel):
     fila: int
     banco: str | None = Field(None, max_length=60)
@@ -313,6 +339,18 @@ def ver_debito_credito(periodo: str):
     return debito_credito.resumen(periodo)
 
 
+@app.put("/api/debito-credito/archivos/papel")
+async def subir_papeles(nombre: str, request: Request):
+    """Los papeles de trabajo: el mes se detecta solo. Devuelve ese mes."""
+    contenido = await request.body()
+    return await run_in_threadpool(debito_credito.cargar_papel, nombre, contenido)
+
+
+@app.put("/api/debito-credito/{periodo}/mes")
+def cambiar_mes(periodo: str, datos: OtroMes):
+    return debito_credito.cambiar_mes(periodo, datos.periodo)
+
+
 @app.put("/api/debito-credito/{periodo}/archivos/{cual}")
 async def subir_debito_credito(periodo: str, cual: Literal["papel"], nombre: str, request: Request):
     """Los papeles de trabajo. El Libro Mayor no se sube: lo trae el bot de Xubio."""
@@ -326,6 +364,12 @@ def bajar_debito_credito(periodo: str, cual: str):
     nombre, contenido = debito_credito.archivo(periodo, cual)
     tipo = "application/pdf" if cual.startswith("comprobante:") else XLSX
     return Response(contenido, media_type=tipo, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nombre)}"})
+
+
+@app.get("/api/debito-credito/{periodo}/vista/{cual}")
+def vista_debito_credito(periodo: str, cual: Literal["mayor", "papel", "actualizado"]):
+    """La vista previa de cada archivo, con lo que se usó y lo que se completó en color."""
+    return debito_credito.vista(periodo, cual)
 
 
 @app.put("/api/debito-credito/{periodo}/banco")
@@ -365,6 +409,21 @@ def bajar_mayor_xubio(periodo: str):
     if not cuenta.leer("xubio"):
         raise servicio.ErrorDeUso("Falta la credencial de Xubio: cargala en Credenciales.")
     return procesos.iniciar(procesos.GENERAL, f"{xubio.TITULO} {periodo}", lambda p: xubio.bajar_mayor(p, periodo), "debito-credito").a_dict()
+
+
+@app.post("/api/debito-credito/{periodo}/bot/arca", status_code=202)
+def abrir_arca(periodo: str):
+    """Entra a ARCA y deja abierta «Utilización de Créditos Especiales»: la persona completa y confirma."""
+    from .bots import arca
+
+    r = debito_credito.resumen(periodo)
+    if not r["listo"] or (r["asiento"]["revision"] or {}).get("respuesta") != "si":
+        raise servicio.ErrorDeUso("Antes de compensar confirmá que las dos cuentas quedaron en cero en Xubio.")
+    if all(c["hecha"] for c in r["compensaciones"]):
+        raise servicio.ErrorDeUso("Las compensaciones de este mes ya están registradas: no las hagas dos veces.")
+    if not cuenta.leer("arca"):
+        raise servicio.ErrorDeUso("Falta la credencial de ARCA: cargala en Credenciales.")
+    return procesos.iniciar(procesos.GENERAL, f"{arca.TITULO} {periodo}", lambda p: arca.compensar(p, periodo), "debito-credito").a_dict()
 
 
 @app.get("/api/bots/arba/recorridos")
@@ -640,10 +699,13 @@ def ver_depuracion(periodo_id: str, s: BD, pagina: Pagina = 1,
     }
     datos["pagina"] = paginar([m for m in movimientos if elegir(m)], pagina)
     datos["impedimentos"] = servicio.impedimentos_depurado(datos)
+    datos["lineas_con_error"] = servicio.lineas_con_error(datos)
+    datos["descuento"]["propuesta"] = servicio.propuesta_descuento(datos) if datos["descuento"]["diferencia"] != "0.00" else None
     datos["aprobacion"] = servicio.aprobacion(periodo_id, datos)
     datos["revision"] = servicio.revision(periodo_id, {**datos, "mayor": movimientos})
     datos["cambiadas"] = sum(1 for d in datos["final_detalle"] if d["estado"] == "corregido")
     datos.pop("final_rp"), datos.pop("final_nc"), datos.pop("final_detalle"), datos.pop("txt_original")
+    datos.pop("iva_movido"), datos.pop("lineas_resueltas")
     return datos
 
 
@@ -708,7 +770,10 @@ def vista_excel_de_paso(periodo_id: str, paso: PasoRevision, s: BD):
 
 @app.get("/api/periodos/{periodo_id}/depuracion/txt-final-vista")
 def vista_txt_final(periodo_id: str, s: BD):
-    """La vista previa del TXT final tal cual se baja: línea por línea, en el orden del archivo."""
+    """La vista previa del TXT final tal cual se baja: línea por línea, en el orden del archivo, con
+    dónde está cada campo y qué línea era en el TXT de SAP."""
+    from .excel import _titulo
+
     datos = servicio.depurar(s, periodo_id)
     archivos = []
     for tipo, clave, nombre in (("RP", "final_rp", f"ARCIBA_RP_{periodo_id}_final.txt"), ("NC", "final_nc", f"ARCIBA_NC_{periodo_id}_final.txt")):
@@ -716,8 +781,36 @@ def vista_txt_final(periodo_id: str, s: BD):
             continue
         texto = arciba.armar_archivo([r for _, r in datos[clave]], tipo).decode("utf-8")
         lineas = texto.splitlines()
-        archivos.append({"tipo": tipo, "nombre": nombre, "lineas": lineas, "largo": max(map(len, lineas), default=0)})
+        campos, desde = [], 0
+        for campo, largo in arciba.DISENOS[tipo]:
+            campos.append({"titulo": _titulo(campo), "desde": desde, "largo": largo})
+            desde += largo
+        fecha = "fecha" if tipo == "RP" else "fecha_nc"
+        sap = [n for n, _ in sorted(datos[clave], key=lambda x: arciba.a_fecha(x[1][fecha]) or date.max)]  # el orden del TXT final
+        archivos.append({"tipo": tipo, "nombre": nombre, "lineas": lineas, "largo": max(map(len, lineas), default=0),
+                         "campos": campos, "sap": sap})
     return {"archivos": archivos}
+
+
+class ResolverLinea(BaseModel):
+    clave: str = Field(max_length=200)
+    accion: Literal["mover", "dejar"] | None = None  # None = deshacer
+
+
+@app.put("/api/periodos/{periodo_id}/depuracion/resolver/linea", status_code=204)
+def resolver_linea(periodo_id: str, datos: ResolverLinea, s: BD):
+    """Qué hacer con una línea con error de formato: pasar el IVA a Otros conceptos o dejarla como está."""
+    servicio.resolver_linea(s, periodo_id, datos.clave, datos.accion)
+
+
+class ResolverDescuento(BaseModel):
+    accion: Literal["propuesta", "nada", "actual", "deshacer"]
+
+
+@app.put("/api/periodos/{periodo_id}/depuracion/resolver/descuento", status_code=204)
+def resolver_descuento(periodo_id: str, datos: ResolverDescuento, s: BD):
+    """Cómo seguir cuando ninguna combinación de líneas del cliente suma justo las notas de crédito."""
+    servicio.resolver_descuento(s, periodo_id, datos.accion)
 
 
 @app.post("/api/periodos/{periodo_id}/depuracion/aprobar")
@@ -813,19 +906,15 @@ def cargar_en_earciba(periodo_id: str, datos: CargaEarciba, s: BD):
         raise servicio.ErrorDeUso("Falta que una persona apruebe el TXT final (paso Aprobación).")
     if not ap["vigente"]:
         raise servicio.ErrorDeUso("El TXT final cambió después de la aprobación: revisalo y aprobalo de nuevo.")
-    salida = servicio.guardar_depurado(s, periodo_id)
-
-    def trabajo(p):
-        p.anotar(f"TXT final guardado en {salida['carpeta'].name}.")
-        if salida["nc"]:
-            p.anotar("Las notas de crédito del TXT final no las sube este bot: cargalas a mano.", "aviso")
-        return earciba_carga.cargar(p, periodo_id, salida["rp"], False)
-
-    return procesos.iniciar(periodo_id, "Cargar el TXT final en e-ARCIBA", trabajo).a_dict()
+    # «Eliminar» de e-ARCIBA borra la DDJJ entera y no solo la carga, y la pantalla de importación
+    # todavía no se vio. Hasta que el bot cree y controle su propia DDJJ, el TXT lo sube una persona.
+    raise servicio.ErrorDeUso("La carga automática está apagada: en e-ARCIBA, «Eliminar» borra la declaración entera y no solo la carga. "
+                              "Bajá el TXT final y subilo a mano.")
 
 
 class ConsultaEarciba(BaseModel):
     aunque_haya_ddjj: bool = False  # la persona confirmó agregar otra DDJJ en un período que ya tiene una
+    de_nuevo: bool = False  # además de los pendientes, volver a buscar los que el bot ya había buscado
 
 
 @app.post("/api/periodos/{periodo_id}/earciba/consultar-cuit", status_code=202)
@@ -836,7 +925,10 @@ def consultar_cuit_en_earciba(periodo_id: str, datos: ConsultaEarciba, s: BD):
 
     if not cuenta.leer("agip"):
         raise servicio.ErrorDeUso("Falta la cuenta miBA de AGIP: cargala en Configuración.")
-    cuits = [{"documento": v["documento"], "razon_social": v["razon_social"]} for v in servicio.depurar(s, periodo_id)["a_verificar"]]
+    dep = servicio.depurar(s, periodo_id)
+    # Lo que corrigió una persona a mano no se vuelve a buscar: no se le pisa su decisión.
+    buscar = dep["a_verificar"] + (dep["ya_buscados"] if datos.de_nuevo else [])
+    cuits = [{"documento": v["documento"], "razon_social": v["razon_social"]} for v in buscar]
     if not cuits:
         raise servicio.ErrorDeUso("No hay CUIT con categoría 1 para buscar en AGIP.")
     trabajo = lambda p: earciba_consulta.consultar(p, periodo_id, cuits, datos.aunque_haya_ddjj)  # noqa: E731

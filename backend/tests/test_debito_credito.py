@@ -1,5 +1,6 @@
 """Débito y Crédito: del Libro Mayor y los papeles de trabajo a lo que va por banco. Importes inventados."""
 
+import json
 from io import BytesIO
 
 import pytest
@@ -93,7 +94,7 @@ def preparar(api, **opciones):
 @pytest.mark.parametrize("agrupado", [False, True])
 def test_suma_el_debe_por_banco_y_por_cuenta(api, agrupado):
     r = preparar(api, mayor=mayor(agrupado=agrupado))
-    assert r["listo"] and not r["problemas"] and not r["avisos"]
+    assert r["listo"] and not r["problemas"] and not r["avisos"] and not r["mayor_con_errores"]
     assert [(b["banco"], b["debito"], b["credito"], b["total"]) for b in r["bancos"]] == [
         ("SANTANDER RIO", 100.5, 20.25, 120.75), ("BBVA", 1000, 200, 1200), ("MERCADO PAGO", 0, 0, 0)]
     assert [c["saldo"] for c in r["cuentas"]] == [1100.5, 220.25]  # la otra cuenta no se cuenta
@@ -102,7 +103,7 @@ def test_suma_el_debe_por_banco_y_por_cuenta(api, agrupado):
 def test_asiento_con_los_saldos_y_fechas_del_mes(api):
     a = preparar(api)["asiento"]
     assert (a["filtro_desde"], a["filtro_hasta"], a["fecha_anterior"], a["fecha"]) == ("01/10/2026", "31/12/2026", "31/10/2026", "30/11/2026")
-    assert a["concepto"].endswith("10-26 a 11-26")
+    assert (a["concepto_anterior"], a["concepto"], a["ya_hecho"]) == ("RECLASIFICACION IMP DEB CRED 10-26", "RECLASIFICACION IMP DEB CRED 11-26", None)
     assert [(x["debe"], x["haber"]) for x in a["lineas"]] == [(0, 1100.5), (0, 220.25), (1320.75, 0)]
 
 
@@ -126,7 +127,7 @@ def test_completa_una_copia_de_los_papeles_sin_tocar_lo_demas(api):
 
 def test_si_la_planilla_tiene_otro_anio_usa_las_filas_vacias_y_avisa(api):
     r = preparar(api, papel=papel(("oct-25", "nov-25", "dic-25")))
-    assert r["listo"] and r["papel"]["etiqueta"] == "nov-25" and "«nov-25»" in r["avisos"][0]
+    assert r["listo"] and r["papel"]["etiqueta"] == "nov-25" and "«nov-25»" in r["papel"]["aviso"]
 
 
 def test_no_pisa_lo_que_ya_esta_escrito(api):
@@ -135,6 +136,27 @@ def test_no_pisa_lo_que_ya_esta_escrito(api):
     assert api.get(f"{URL}/archivos/actualizado").status_code == 409
     # Las filas de otro año con datos tampoco se usan.
     assert "0 filas" in subir(api, "papel", papel(("nov-25",), B3=1)).json()["problemas"][0]
+
+
+def test_detecta_el_mes_de_los_papeles(api, monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr(dc, "_hoy", lambda: date(2026, 12, 15))
+    detectar = lambda *a, **k: dc.detectar_periodo(papel(*a, **k))  # noqa: E731
+    assert detectar() == "2026-11"
+    assert detectar(("oct-25", "nov-25", "dic-25")) == "2026-11"  # la planilla reusada del año pasado
+    assert detectar(C5=1000) == "2026-11"  # noviembre ya completo y diciembre sin terminar
+    monkeypatch.setattr(dc, "_hoy", lambda: date(2027, 1, 10))
+    assert detectar(C5=1000) == "2026-12"
+    with pytest.raises(MayorInvalido, match="detectar"):
+        detectar(("ago-26", "sep-26"))
+
+    monkeypatch.setattr(dc, "_hoy", lambda: date(2026, 12, 15))
+    r = api.put("/api/debito-credito/archivos/papel", params={"nombre": "p.xlsx"}, content=papel()).json()
+    assert r["periodo"] == "2026-11"
+    # Si no era ese, se pasa a otro mes.
+    assert api.put(f"{URL}/mes", json={"periodo": "2026-12"}).json()["periodo"] == "2026-12"
+    assert [m["periodo"] for m in api.get("/api/debito-credito").json()] == ["2026-12"]
 
 
 def test_banco_que_no_se_reconoce_lo_elige_la_persona(api):
@@ -148,7 +170,37 @@ def test_banco_que_no_se_reconoce_lo_elige_la_persona(api):
 
 def test_si_hay_haber_frena(api):
     r = preparar(api, mayor=mayor([*MOVIMIENTOS, ("30/11/2026", "Impuesto al débito", "Reclasificación", 0, 1100.5)]))
-    assert not r["listo"] and "1.100,50 en el Haber" in r["problemas"][0]
+    assert r["mayor_con_errores"] and not r["listo"] and "1.100,50 en el Haber" in r["problemas"][0]
+
+
+HECHO = [("30/11/2026", "Impuesto al débito", "Asiento Manual N° 1 RECLASIFICACION IMP DEB CRED 11-26", 0, 1100.5),
+         ("30/11/2026", "Impuesto al crédito", "Asiento Manual N° 1 RECLASIFICACION IMP DEB CRED 11-26", 0, 220.25)]
+
+
+def test_si_el_asiento_ya_esta_en_xubio_no_lo_pide_de_nuevo(api):
+    inicial = ("31/10/2026", "Impuesto al débito", "Saldo Inicial", 0, 0)
+    r = preparar(api, mayor=mayor([inicial, *MOVIMIENTOS, *HECHO]))
+    assert r["listo"] and not r["avisos"] and "Asiento Manual N° 1" in r["asiento"]["ya_hecho"]
+    assert [(x["debe"], x["haber"]) for x in r["asiento"]["lineas"]] == [(0, 1100.5), (0, 220.25), (1320.75, 0)]
+    assert [c["importe"] for c in r["compensaciones"]] == [120.75, 1200] and [c["saldo"] for c in r["cuentas"]] == [0, 0]
+    # Otra cosa en el Haber, aunque dé cero, la mira una persona.
+    otra = [(f, c, "Ajuste", d, h) for f, c, _, d, h in HECHO]
+    assert not preparar(api, mayor=mayor([*MOVIMIENTOS, *otra]))["listo"]
+
+
+def test_vista_previa_de_los_dos_archivos(api):
+    assert api.get(f"{URL}/vista/papel").status_code == 404
+    preparar(api, mayor=mayor([*MOVIMIENTOS, *HECHO]))
+    celdas = lambda cual: {f"{chr(65 + i)}{f['n']}": c for f in api.get(f"{URL}/vista/{cual}").json()["hojas"][0]["filas"] for i, c in enumerate(f["celdas"])}  # noqa: E731
+    p = celdas("actualizado")
+    assert (p["C5"], p["E5"]["v"], p["E6"]["v"]) == ({"v": "1.000,00", "f": "E2EFDA"}, "1.100,50", "220,25")
+    m = celdas("mayor")
+    assert (m["D3"], m["E8"]) == ({"v": "100,50", "f": "E2EFDA"}, {"v": "1.100,50", "f": "F8CBAD"})
+    # Si todavía no se puede completar, se ve tal como se cargó.
+    assert subir(api, "papel", papel(C5=777)).status_code == 200
+    assert api.get(f"{URL}/vista/actualizado").status_code == 409
+    v = api.get(f"{URL}/vista/papel").json()
+    assert v["hojas"][0]["formulas"]["E5"] == "=SUM(B5:D5)" and v["hojas"][0]["filas"][4]["celdas"][4]["v"] == "777"
 
 
 def test_compensaciones_se_registran_una_vez_y_despues_del_asiento(api):
@@ -199,21 +251,42 @@ def test_el_bot_pide_la_credencial_y_no_confunde_cuentas(api):
         "debito", "credito", None, None, None]
 
 
-# Un Xubio de mentira: mismo menú, iframe, filtros y botón que los libros de IVA.
-MARCO = """<input formcontrolname="fechaDesdeControl"><input formcontrolname="fechaHastaControl">
-<mat-select onclick="document.querySelector('#op').hidden=false">Cuenta</mat-select>
-<div id="op" hidden><mat-option aria-selected="false" onclick="this.setAttribute('aria-selected','true')">Impuesto al débito</mat-option>
-<mat-option aria-selected="false" onclick="this.setAttribute('aria-selected','true')">Impuesto al crédito</mat-option>
-<mat-option aria-selected="false" onclick="this.setAttribute('aria-selected','true')">Caja</mat-option></div>
-<button onclick="aplicar()">Aplicar</button><button>Guardar</button>
-<a id="exportar aut_exportar" href="/mayor.xlsx" hidden>Exportar</a><script>
-function aplicar() {
-  const v = [...document.querySelectorAll('input')].map(i => i.value), m = [...document.querySelectorAll('mat-option')].map(o => o.getAttribute('aria-selected'));
-  if (v.join() === '01/11/2026,30/11/2026' && m.join() === 'true,true,false') document.getElementById('exportar aut_exportar').hidden = false;
-}</script>"""
+# Un Xubio de mentira, con los nombres y el comportamiento de la pantalla real del Libro Mayor:
+# la ventana de filtros, la lista de cuentas que se abre al apretar «+» y Acciones → Exportar.
+PANTALLA = """<b id='resaltarCompania'>Esba Florida SA</b><a id="FAFWebReportFiltersLink">Filtros</a>
+<div class="barra" hidden><a href="#" class="TOOLBARBtnStandard agrupador" onclick="ver('.agrupadorAcciones')">Acciones</a>
+<div class="agrupadorAcciones" hidden><a href="#" botonid="Exportar" onclick="ver('.lista')">Exportar</a></div>
+<ul class="lista" hidden><li class="enabled" onclick="location='/mayor.xlsx'">Exportar a Excel</li><li class="enabled">Exportar a TXT...</li></ul></div>
+<div id="FAFWebReportFilterPopupDiv">FECHAS
+<div class="widget" name="wdg_p_CuentaReportCode"><input type="textbox"><a class="action" onmousedown="abrir()">+</a></div>
+<div><a class="btnFilterAcep" onclick="aceptar()">Aceptar</a></div><div><a class="btnFilterCanc">Cancelar</a></div></div><div id="div_loading" hidden></div>
+<script>
+const uno = s => document.querySelector(s), ver = s => { uno(s).hidden = false; };
+function abrir() {
+  const d = document.createElement('div');
+  d.className = 'fafselector panel';
+  d.innerHTML = '<input type="checkbox" id="selectAll"><table>' + CUENTAS.map((c, n) => `<tr recordid="${n}" onclick="dar(this)"><td><input type="checkbox" onclick="this.checked = !this.checked"><div class="caption">${c}</div></td></tr>`).join('')
+    + '</table><div class="botonera"><div onclick="cerrar()"><a>Aceptar</a></div></div>';
+  document.body.appendChild(d);
+}
+const dar = f => { const c = f.querySelector('input'); c.checked = !c.checked; };
+let marcadas = '';
+function cerrar() {
+  marcadas = [...document.querySelectorAll('tr[recordid]')].filter(f => f.querySelector('input').checked).map(f => f.textContent).join();
+  uno('[name=wdg_p_CuentaReportCode] input').value = 'Sel. Múltiple'; uno('.fafselector').remove();
+}
+function aceptar() {
+  const fechas = [...document.querySelectorAll('.widgetDate input')].map(i => i.value).join();
+  uno('#FAFWebReportFilterPopupDiv').hidden = true;
+  if (fechas === '01,11,2026,30,11,2026' && marcadas === 'Impuesto al Débito,Impuesto al Crédito') ver('.barra');
+}
+</script>""".replace("FECHAS", "".join(
+    f'<div class="widget" name="wdg_p_{n}"><div class="widgetDate">' + "".join(f'<input type="textbox" name="{c}">' for c in ("day", "month", "year")) + "</div></div>"
+    for n in ("FechaDesde", "FechaHasta")))
+CUENTAS = ["Caja", "Impuesto al Débito", "IVA Crédito Fiscal", "Impuesto al Crédito", "Impuesto Ley Computable"]
 
 
-def _xubio_falso(monkeypatch, menu):
+def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS):
     from contextlib import contextmanager
 
     pytest.importorskip("playwright")
@@ -223,8 +296,7 @@ def _xubio_falso(monkeypatch, menu):
     cuerpos = {
         "/NXV/inicio": f"<b id='resaltarCompania'>Otra SA</b><ul id='compania-lista'><li class='licomp'><a href='/NXV/Relogin?tenant=2'>Esba Florida SA</a></li></ul>{menu}",
         "/NXV/Relogin": f"<b id='resaltarCompania'>Esba Florida SA</b>{menu}",
-        "/NXV/contabilidad/mayor": "<b id='resaltarCompania'>Esba Florida SA</b><iframe src='/marco'></iframe>",
-        "/marco": MARCO,
+        "/NXV/contabilidad/mayor": PANTALLA.replace("CUENTAS", json.dumps(cuentas)),
     }
 
     def contestar(ruta):
@@ -255,7 +327,7 @@ def test_el_bot_baja_el_mayor_de_esba_con_los_filtros(api, monkeypatch):
     p = procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t")
     assert xubio.bajar_mayor(p, "2026-11") == {"movimientos": 5}
     r = api.get(URL).json()
-    assert r["archivos"]["mayor"] | {"cargado": ""} == {"nombre": "libro mayor imp debito y credito noviembre 2026.xlsx", "origen": "Bot de Xubio", "cargado": ""}
+    assert r["archivos"]["mayor"] | {"cargado": "", "tamano": 0} == {"nombre": "libro mayor imp debito y credito noviembre 2026.xlsx", "origen": "Bot de Xubio", "cargado": "", "tamano": 0}
 
 
 def test_si_la_pantalla_no_es_la_esperada_frena_con_captura(api, monkeypatch):
@@ -266,3 +338,83 @@ def test_si_la_pantalla_no_es_la_esperada_frena_con_captura(api, monkeypatch):
     with pytest.raises(Frenado, match="captura"):
         xubio.bajar_mayor(procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t"), "2026-11")
     assert not api.get(URL).json()["archivos"]
+
+
+def test_si_hay_dos_cuentas_parecidas_no_elige(api, monkeypatch):
+    from app import procesos
+    from app.bots.seguro import Frenado
+
+    xubio = _xubio_falso(monkeypatch, "<a href='/NXV/contabilidad/mayor'>Libro Mayor</a>",
+                         ["Impuesto al Crédito", "Imp. débito Galicia", "Imp. débito Nación"])
+    with pytest.raises(Frenado, match="«Impuesto al débito».*Imp. débito Galicia"):
+        xubio.bajar_mayor(procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t"), "2026-11")
+
+
+def test_fechas_con_guiones_como_las_muestra_xubio(api):
+    con_guiones = [(f.replace("/", "-"), *resto) for f, *resto in MOVIMIENTOS]
+    assert len(dc.leer_mayor(mayor(con_guiones), "2026-11").movimientos) == 5
+
+
+def test_excel_viejo_danado_no_rompe(api):
+    r = subir(api, "mayor", dc.XLS + b"cualquier cosa")
+    assert r.status_code == 422 and "dañado" in r.json()["detail"]
+
+
+# Un ARCA de mentira: ingreso, buscador del portal, elegir a ESBA y el menú de Cuentas Tributarias.
+PORTAL = """<input id='buscadorInput' onkeydown="if (event.key === 'Enter') window.open('https://sct.afip.gob.ar/inicio')">"""
+ARCA = {
+    "auth.afip.gob.ar/contribuyente_/login.xhtml": "<input id='F1:username'><button id='F1:btnSiguiente' onclick=\"document.getElementById('c').hidden=false\">Siguiente</button>"
+        "<div id='c' hidden><input id='F1:password' type='password'><button id='F1:btnIngresar' onclick=\"location='https://portalcf.afip.gob.ar/portal'\">Ingresar</button></div>",
+    "portalcf.afip.gob.ar/portal": PORTAL,
+    "sct.afip.gob.ar/inicio": "<p>Elegí una persona para ingresar al servicio de Cuentas Tributarias</p><a href='/otra'>OTRA SA</a><a href='/esba'>ESBA FLORIDA S.A.</a>",
+    "sct.afip.gob.ar/creditos": "<p>ESBA FLORIDA S.A. Selección de origen de la transacción</p><button onclick=\"document.title='tocado'\">Confirmar</button>"
+        "<script>setTimeout(() => window.close(), 2500)</script>",
+}
+MENU = "<p>ESBA FLORIDA S.A. Sistema de Cuentas Tributarias</p><a href='#' onclick='s.hidden=false'>Transacciones</a><div id='s' hidden><a href='/creditos'>Utilización de Créditos Especiales</a></div>"
+
+
+def _compensar(api, monkeypatch, menu):
+    from contextlib import contextmanager
+
+    pytest.importorskip("playwright")
+    from app import cuenta, procesos
+    from app.bots import arca, navegador
+    from playwright.sync_api import sync_playwright
+
+    paginas = {**ARCA, "sct.afip.gob.ar/esba": menu}
+
+    @contextmanager
+    def abrir():
+        with sync_playwright() as pw:
+            chrome = pw.chromium.launch(channel="chrome", headless=True)
+            contexto = chrome.new_context()
+            contexto.route("**/*", lambda r: r.fulfill(body="<meta charset='utf-8'>" + paginas.get(r.request.url.split("//")[1], ""), content_type="text/html"))
+            yield contexto.new_page()
+            chrome.close()
+
+    monkeypatch.setattr(navegador, "abrir", abrir)
+    monkeypatch.setattr(navegador, "oculto", lambda: False)
+    monkeypatch.setattr(cuenta, "leer", lambda s: ("20000000001", "clave-de-prueba"))
+    preparar(api)
+    p = procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t")
+    return arca.compensar(p, "2026-11"), " ".join(x["texto"] for x in p.registro)
+
+
+def test_el_bot_de_arca_llega_a_creditos_especiales_y_sigue_la_persona(api, monkeypatch):
+    r, registro = _compensar(api, monkeypatch, MENU)
+    assert r == {"llego": True}
+    assert "Contribuyente: ESBA FLORIDA" in registro and "SANTANDER RIO 120,75 · BBVA 1.200,00" in registro
+    assert "clave-de-prueba" not in registro
+    assert not any(c["hecha"] for c in api.get(URL).json()["compensaciones"])  # solo se registra a mano
+
+
+def test_si_arca_cambio_no_adivina_y_sigue_la_persona(api, monkeypatch):
+    r, registro = _compensar(api, monkeypatch, "<p>ESBA FLORIDA S.A. Sistema de Cuentas Tributarias</p><a>Transacciones</a><script>setTimeout(() => window.close(), 20000)</script>")
+    assert r == {"llego": False} and "no encontré Transacciones" in registro
+
+
+def test_arca_se_abre_despues_de_confirmar_el_asiento(api):
+    preparar(api)
+    assert "en cero" in api.post(f"{URL}/bot/arca").json()["detail"]
+    api.put(f"{URL}/asiento", json={"respuesta": "si"})
+    assert "credencial de ARCA" in api.post(f"{URL}/bot/arca").json()["detail"]

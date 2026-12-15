@@ -10,3 +10,4 @@ muestras/
 salidas/
 *.log
 build/
+backend/app/_compilacion.py

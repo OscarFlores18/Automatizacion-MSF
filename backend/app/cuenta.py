@@ -41,7 +41,7 @@ SISTEMAS: dict[str, Sistema] = {
     "agip": Sistema("AGIP / e-ARCIBA", CUIL_O_CORREO,
                     "Cuenta miBA. Para consultar la situación de los CUIT y subir el TXT a e-ARCIBA."),
     "arba": Sistema("ARBA", "CUIT", "CUIT y CIT. Para dejar lista la DDJJ quincenal de retenciones (actividad 6)."),
-    "arca": Sistema("ARCA", "CUIT", "La de ESBA Florida, para las compensaciones de Débito y Crédito. Todavía no la usa ningún bot."),
+    "arca": Sistema("ARCA", "CUIT", "La de ESBA Florida, para las compensaciones de Débito y Crédito. El bot entra y te deja en la pantalla: confirmás vos."),
     "xubio": Sistema("Xubio", "Correo electrónico", "Para bajar el Libro Mayor de Débito y Crédito (solo lee)."),
 }
 

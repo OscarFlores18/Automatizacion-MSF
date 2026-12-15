@@ -25,7 +25,7 @@ from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 from .db import DATOS
 from .mayor import TITULOS, MayorInvalido, _decimal
@@ -38,6 +38,7 @@ MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "
 MESES_LARGOS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 MAXIMO = 30_000_000
 CERO = Decimal(0)
+XLS = b"\xd0\xcf\x11\xe0"  # así empieza un Excel viejo
 VACIO = (None, "", 0)
 CUENTAS = {"debito": "Impuesto al débito", "credito": "Impuesto al crédito"}
 COMPUTABLE = "Impuesto Ley Computable"
@@ -95,14 +96,31 @@ def _fecha(valor) -> date | None:
         return valor.date()
     if isinstance(valor, date):
         return valor
-    m = re.match(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\b", _texto(valor))
+    m = re.match(r"^\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b", _texto(valor))  # Xubio muestra 01-11-2026
     try:
         return date(int(m[3]), int(m[2]), int(m[1])) if m else None
     except ValueError:
         return None
 
 
+def _desde_xls(contenido: bytes) -> Workbook:
+    """El formato viejo (.xls), que es uno de los que exporta Xubio: se pasan los valores, nada más."""
+    import xlrd
+
+    viejo = xlrd.open_workbook(file_contents=contenido)
+    hoja, libro = viejo.sheet_by_index(0), Workbook()
+    for n in range(hoja.nrows):
+        libro.active.append([xlrd.xldate_as_datetime(c.value, viejo.datemode) if c.ctype == xlrd.XL_CELL_DATE
+                             else c.value if c.ctype in (xlrd.XL_CELL_TEXT, xlrd.XL_CELL_NUMBER) else None for c in hoja.row(n)])
+    return libro
+
+
 def _abrir(contenido: bytes, que: str, **opciones):
+    if contenido[:4] == XLS and que == "el Libro Mayor":
+        try:
+            return _desde_xls(contenido)
+        except Exception as e:  # noqa: BLE001 - xlrd falla de muchas formas con un archivo dañado
+            raise MayorInvalido(f"No se pudo leer {que}: el Excel está dañado.") from e
     try:
         return load_workbook(BytesIO(contenido), **opciones)
     except (zipfile.BadZipFile, KeyError, ValueError, OSError) as e:
@@ -135,6 +153,8 @@ def leer_mayor(contenido: bytes, periodo: str) -> Mayor:
         if titulos:
             col = titulos
             continue
+        if any(_normalizar(t) in ("saldo inicial", "saldo anterior") for t in llenas) and "cuenta" in (col or {}):
+            continue  # Xubio lo pone con la fecha del último día del mes anterior
         fecha = _fecha(celdas[col["fecha"]]) if col else None
         if fecha is None:
             # Título de un grupo («Impuesto al débito»), un total o el saldo inicial.
@@ -198,8 +218,8 @@ def _mes_anio(valor) -> tuple[int, int] | None:
     return int(m[2]) + (2000 if len(m[2]) == 2 else 0), MESES.index(corto) + 1
 
 
-def _leer_papel(libro, periodo: str) -> Papel:
-    anio, mes = map(int, periodo.split("-"))
+def _tabla_papel(libro):
+    """La tabla de los papeles: la hoja, la columna de cada banco y las filas de cada (año, mes)."""
     for hoja in libro:
         for fila in hoja.iter_rows(max_row=40):
             titulos = {_normalizar(_texto(c.value)): c.column for c in fila if _texto(c.value)}
@@ -214,26 +234,55 @@ def _leer_papel(libro, periodo: str) -> Papel:
             ma = _mes_anio(hoja.cell(n, c_mes).value)
             if ma:
                 filas.setdefault(ma, []).append(n)
-
-        etiqueta = f"{MESES[mes - 1]}-{anio % 100:02d}"
-        papel = Papel(hoja.title, bancos, filas.get((anio, mes), []), etiqueta)
-        if not papel.filas:
-            # Las planillas vienen con los meses escritos de antemano: si hay un solo «nov» de otro
-            # año con las dos filas vacías, es el lugar para completar. Se usa, pero se avisa.
-            otras = [(a, ns) for (a, m), ns in filas.items() if m == mes and len(ns) == 2
-                     and all(hoja.cell(n, c).value in VACIO for n in ns for c in bancos.values())]
-            if len(otras) == 1:
-                papel.filas = otras[0][1]
-                papel.etiqueta = f"{MESES[mes - 1]}-{otras[0][0] % 100:02d}"
-                papel.aviso = (f"La planilla no tiene «{etiqueta}»: se completan las filas de «{papel.etiqueta}», que están vacías. "
-                               "El nombre del mes no se cambia: revisá que el año esté bien.")
-        if len(papel.filas) != 2:
-            papel.problema = (f"Los papeles de trabajo tienen {len(papel.filas)} filas para «{etiqueta}» y tienen que ser 2 "
-                              "(débito y crédito). Corregilo en el Excel y volvé a cargarlo.")
-        else:
-            papel.escritas = {b: [hoja.cell(n, c).value for n in papel.filas] for b, c in bancos.items()}
-        return papel
+        return hoja, bancos, filas
     raise MayorInvalido("No encontré la tabla de los papeles de trabajo: tiene que tener una fila de títulos con «MES», los bancos y «TOTAL».")
+
+
+def _hoy() -> date:
+    return date.today()
+
+
+def detectar_periodo(contenido: bytes) -> str:
+    """De qué mes son los papeles: el primero sin completar después del último completo. Si ese mes
+    todavía no terminó (o no queda ninguno vacío), el último completo. El año sale del calendario: la
+    planilla se reusa de un año a otro y puede decir «nov-25» en noviembre de 2026."""
+    hoja, bancos, filas = _tabla_papel(_abrir(contenido, "los papeles de trabajo"))
+    meses = sorted(filas.items(), key=lambda x: x[1][0])
+    llenos = [any(hoja.cell(n, c).value not in VACIO for n in ns for c in bancos.values()) for _, ns in meses]
+    ultimo = max((i for i, lleno in enumerate(llenos) if lleno), default=-1)
+    hoy = _hoy()
+    cerrado = _mover(f"{hoy.year}-{hoy.month:02d}", -1)
+    if ultimo < 0:  # planilla nueva, toda vacía: el último mes cerrado, si está
+        elegido = cerrado[1] if any(m == cerrado[1] for (_, m), _ in meses) else None
+    else:
+        vacio = next((m for (_, m), ns in meses[ultimo + 1:] if len(ns) == 2), None)
+        elegido = vacio if vacio and vacio != hoy.month else meses[ultimo][0][1]
+    if not elegido:
+        raise MayorInvalido("No pude detectar de qué mes son los papeles de trabajo: no hay un mes completo ni el último mes cerrado para completar.")
+    return f"{cerrado[0] - (elegido > cerrado[1])}-{elegido:02d}"
+
+
+def _leer_papel(libro, periodo: str) -> Papel:
+    anio, mes = map(int, periodo.split("-"))
+    hoja, bancos, filas = _tabla_papel(libro)
+    etiqueta = f"{MESES[mes - 1]}-{anio % 100:02d}"
+    papel = Papel(hoja.title, bancos, filas.get((anio, mes), []), etiqueta)
+    if not papel.filas:
+        # Las planillas vienen con los meses escritos de antemano: si hay un solo «nov» de otro
+        # año con las dos filas vacías, es el lugar para completar. Se usa, pero se avisa.
+        otras = [(a, ns) for (a, m), ns in filas.items() if m == mes and len(ns) == 2
+                 and all(hoja.cell(n, c).value in VACIO for n in ns for c in bancos.values())]
+        if len(otras) == 1:
+            papel.filas = otras[0][1]
+            papel.etiqueta = f"{MESES[mes - 1]}-{otras[0][0] % 100:02d}"
+            papel.aviso = (f"La planilla dice «{papel.etiqueta}» en vez de «{etiqueta}»: se completan esas dos filas, que están vacías. "
+                           "El nombre del mes no se cambia.")
+    if len(papel.filas) != 2:
+        papel.problema = (f"Los papeles de trabajo tienen {len(papel.filas)} filas para «{etiqueta}» y tienen que ser 2 "
+                          "(débito y crédito). Corregilo en el Excel y volvé a cargarlo.")
+    else:
+        papel.escritas = {b: [hoja.cell(n, c).value for n in papel.filas] for b, c in bancos.items()}
+    return papel
 
 
 def banco_de(detalle: str, columnas: list[str]) -> str | None:
@@ -311,6 +360,29 @@ def cargar(periodo: str, cual: str, nombre: str, contenido: bytes, origen: str =
     return resumen(periodo)
 
 
+def cargar_papel(nombre: str, contenido: bytes) -> dict:
+    """Los papeles de trabajo, en el mes que les corresponde."""
+    if len(contenido) > MAXIMO:
+        raise ErrorDeUso("El archivo es demasiado grande.")
+    return cargar(detectar_periodo(contenido), "papel", nombre, contenido)
+
+
+def cambiar_mes(periodo: str, nuevo: str) -> dict:
+    """Si el mes detectado no era: los mismos papeles pasan a otro mes."""
+    with _candado:
+        estado = _estado(periodo)
+        _sin_compensaciones(estado)
+        contenido = _contenido(periodo, estado, "papel")
+        if contenido is None:
+            raise ErrorDeUso("Primero cargá los papeles de trabajo.")
+        if validar_periodo(nuevo) == periodo:
+            return resumen(periodo)
+        r = cargar(nuevo, "papel", estado["archivos"]["papel"]["nombre"], contenido)
+        estado["archivos"].pop("papel")  # el archivo queda en la carpeta; solo deja de ser de ese mes
+        _grabar(periodo, estado)
+    return r
+
+
 def historial() -> list[dict]:
     """Un renglón por mes cargado: qué falta y los papeles completos para volver a bajarlos."""
     lista = []
@@ -329,6 +401,20 @@ def historial() -> list[dict]:
                       "asiento": bool(r["asiento"] and r["asiento"]["revision"] and r["asiento"]["revision"]["respuesta"] == "si"),
                       "bancos": len(r["compensaciones"]), "hechas": len(hechas)})
     return lista
+
+
+def _asiento_hecho(movimientos: list[Movimiento], saldos: dict[str, Decimal]) -> str | None:
+    """Si el asiento de reclasificación del mes ya está en el mayor, cuál es. Solo si deja las dos
+    cuentas en cero y todo lo que hay en el Haber dice «reclasificación»: si no, lo mira una persona."""
+    en_haber = [m for m in movimientos if m.haber]
+    if not en_haber or any(saldos.values()) or not all("reclasif" in _normalizar(m.detalle) for m in en_haber):
+        return None
+    return " / ".join(dict.fromkeys(m.detalle for m in en_haber))
+
+
+def _concepto(anio: int, mes: int) -> str:
+    """Como se llama en Xubio: «RECLASIFICACION IMP DEB CRED 11-26»."""
+    return f"RECLASIFICACION IMP DEB CRED {mes:02d}-{anio % 100:02d}"
 
 
 def _mover(periodo: str, meses: int) -> tuple[int, int]:
@@ -362,22 +448,22 @@ def resumen(periodo: str) -> dict:
     anio, mes = map(int, periodo.split("-"))
     salida = {
         "periodo": periodo, "periodo_nombre": nombre_mes(periodo), "fecha_desde": f"01/{mes:02d}/{anio}", "fecha_hasta": _fin(anio, mes),
-        "archivos": {k: {x: v[x] for x in ("nombre", "cargado", "origen")} for k, v in estado["archivos"].items()},
+        "archivos": {k: {**{x: v[x] for x in ("nombre", "cargado", "origen")}, "tamano": (_carpeta(periodo) / v["guardado"]).stat().st_size} for k, v in estado["archivos"].items()},
         "movimientos": [], "columnas": list(BANCOS), "bancos": [], "cuentas": [], "avisos": [], "problemas": [],
-        "papel": None, "asiento": None, "compensaciones": [], "listo": False,
+        "papel": None, "asiento": None, "compensaciones": [], "listo": False, "mayor_con_errores": False,
     }
     crudo_mayor, crudo_papel = _contenido(periodo, estado, "mayor"), _contenido(periodo, estado, "papel")
     papel = _leer_papel(_abrir(crudo_papel, "los papeles de trabajo"), periodo) if crudo_papel else None
     if papel:
         salida["columnas"] = list(papel.bancos)
-        salida["papel"] = {"hoja": papel.hoja, "etiqueta": papel.etiqueta, "filas": papel.filas}
-        salida["avisos"] += [papel.aviso] if papel.aviso else []
+        salida["papel"] = {"hoja": papel.hoja, "etiqueta": papel.etiqueta, "filas": papel.filas, "aviso": papel.aviso}
         salida["problemas"] += [papel.problema] if papel.problema else []
     if not crudo_mayor:
         return salida
     columnas = salida["columnas"]
     mayor = leer_mayor(crudo_mayor, periodo)
     salida["avisos"] += mayor.avisos
+    salida["mayor_con_errores"] = len({m.cuenta for m in mayor.movimientos}) < len(CUENTAS)
 
     por_banco = {b: {"debito": CERO, "credito": CERO} for b in columnas}
     sin_banco = 0
@@ -393,13 +479,14 @@ def resumen(periodo: str) -> dict:
         salida["problemas"].append(f"{sin_banco} {'movimiento no dice' if sin_banco == 1 else 'movimientos no dicen'} de qué banco es. "
                                    "Elegilo en la lista de movimientos.")
 
-    saldos = {}
+    debes, haberes = ({c: sum((getattr(m, que) for m in mayor.movimientos if m.cuenta == c), CERO) for c in CUENTAS} for que in ("debe", "haber"))
+    saldos = {c: debes[c] - haberes[c] for c in CUENTAS}
+    hecho = _asiento_hecho(mayor.movimientos, saldos)
     for c, nombre in CUENTAS.items():
-        debe = sum((m.debe for m in mayor.movimientos if m.cuenta == c), CERO)
-        haber = sum((m.haber for m in mayor.movimientos if m.cuenta == c), CERO)
-        saldos[c] = debe - haber
+        debe, haber = debes[c], haberes[c]
         salida["cuentas"].append({"cuenta": c, "nombre": nombre, "debe": _plata(debe), "haber": _plata(haber), "saldo": _plata(saldos[c])})
-        if haber:
+        if haber and not hecho:
+            salida["mayor_con_errores"] = True
             salida["problemas"].append(f"«{nombre}» tiene {_pesos(haber)} en el Haber: puede que el asiento del mes ya esté hecho o que haya una "
                                        "corrección. El saldo no coincide con lo que va por banco: revisalo en Xubio y volvé a bajar el Libro Mayor.")
         if c in mayor.saldos and abs(mayor.saldos[c]) != abs(saldos[c]):
@@ -413,14 +500,15 @@ def resumen(periodo: str) -> dict:
             salida["problemas"].append(f"En los papeles de trabajo, «{b}» ya tiene otro importe en «{papel.etiqueta}». No se pisa: revisalo en el Excel.")
         salida["bancos"].append({"banco": b, "debito": _plata(nuevos[0]), "credito": _plata(nuevos[1]), "total": _plata(sum(nuevos))})
 
-    total = sum(saldos.values(), CERO)
+    pasar = debes if hecho else saldos  # lo que va (o ya fue) al Haber de cada cuenta
+    total = sum(pasar.values(), CERO)
     ant, sig = _mover(periodo, -1), _mover(periodo, 1)
     salida["asiento"] = {
         "cuenta_filtro": COMPUTABLE, "filtro_desde": f"01/{ant[1]:02d}/{ant[0]}", "filtro_hasta": _fin(*sig),
         "fecha_anterior": _fin(*ant), "fecha": _fin(anio, mes),
-        "concepto": f"Reclasificación imp. déb. créd. {ant[1]:02d}-{ant[0] % 100:02d} a {mes:02d}-{anio % 100:02d}",
-        "lineas": [{"cuenta": CUENTAS["debito"], "debe": 0, "haber": _plata(saldos["debito"])},
-                   {"cuenta": CUENTAS["credito"], "debe": 0, "haber": _plata(saldos["credito"])},
+        "concepto_anterior": _concepto(*ant), "concepto": _concepto(anio, mes), "ya_hecho": hecho,
+        "lineas": [{"cuenta": CUENTAS["debito"], "debe": 0, "haber": _plata(pasar["debito"])},
+                   {"cuenta": CUENTAS["credito"], "debe": 0, "haber": _plata(pasar["credito"])},
                    {"cuenta": COMPUTABLE, "debe": _plata(total), "haber": 0}],
         "revision": estado["asiento"],
     }
@@ -451,22 +539,95 @@ def elegir_banco(periodo: str, fila: int, banco: str | None) -> dict:
 
 def papel_actualizado(periodo: str) -> tuple[str, bytes]:
     """Una copia de los papeles de trabajo con las dos filas del mes completas. Lo demás no se toca."""
+    libro, _ = _papel_completo(periodo)
+    salida = BytesIO()
+    libro.save(salida)
+    return f"Papeles de trabajo DB-CR {periodo}.xlsx", salida.getvalue()
+
+
+def _papel_completo(periodo: str):
+    """El libro completo y las celdas que se llenaron."""
     r = resumen(periodo)
     if not r["listo"]:
         raise ErrorDeUso("Todavía no se puede armar el Excel: " + (" ".join(r["problemas"]) or "falta cargar los dos archivos."))
     libro = _abrir(_contenido(periodo, _estado(periodo), "papel"), "los papeles de trabajo")
     papel = _leer_papel(libro, periodo)
-    hoja = libro[papel.hoja]
+    hoja, llenas = libro[papel.hoja], []
     for b in r["bancos"]:
         for fila, importe in zip(papel.filas, (b["debito"], b["credito"])):
             celda = hoja.cell(fila, papel.bancos[b["banco"]])
             if importe and celda.value in VACIO:
                 celda.value = importe
+                llenas.append(celda)
                 if celda.number_format == "General":
                     celda.number_format = "#,##0.00"
+    return libro, llenas
+
+
+def _resolver_sumas(libro, valores) -> None:
+    """Solo para mostrar: las fórmulas =SUM(rango) con su resultado (las celdas nuevas no lo traen
+    calculado). Las demás, con el último valor que guardó Excel (``valores``)."""
+    for hoja in libro:
+        guardado = valores[hoja.title]
+
+        def valor(celda, abiertas=frozenset()):
+            v = celda.value
+            if not isinstance(v, str) or not v.startswith("="):
+                return v
+            m = re.fullmatch(r"=SUM\((\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+)\)", v.upper())
+            if not m or celda.coordinate in abiertas:
+                return guardado[celda.coordinate].value
+            partes = [valor(c, abiertas | {celda.coordinate}) for f in hoja[m[1].replace("$", "")] for c in f]
+            return float(sum((Decimal(str(x)) for x in partes if isinstance(x, (int, float)) and not isinstance(x, bool)), CERO))
+
+        listos = [(c, valor(c)) for f in hoja.iter_rows() for c in f if isinstance(c.value, str) and c.value.startswith("=")]
+        for celda, v in listos:
+            celda.value = v
+
+
+def vista(periodo: str, cual: str) -> dict:
+    """La vista previa: mayor (en verde lo que se usó), papel (como se cargó) o actualizado (en verde
+    lo que se completó). Son copias: los originales no se tocan."""
+    from openpyxl.styles import PatternFill
+
+    from .excel import vista_excel
+
+    estado = _estado(periodo)
+    que = "mayor" if cual == "mayor" else "papel"
+    crudo = _contenido(periodo, estado, que)
+    if crudo is None:
+        raise NoExiste("Ese archivo todavía no está cargado.")
+    verde, naranja = (PatternFill("solid", fgColor=c) for c in ("E2EFDA", "F8CBAD"))
+    formulas: dict[str, str] = {}
+    if cual == "mayor":
+        r = resumen(periodo)
+        libro = _abrir(crudo, "el Libro Mayor", data_only=True)
+        hoja = libro.active
+        titulos = next((f[0].row, c) for f in hoja.iter_rows() if (c := _columnas([x.value for x in f])))
+        for n in range(titulos[0] + 1, hoja.max_row + 1):
+            for c in {titulos[1].get(x) for x in ("cargo", "abono", "saldo")} - {None}:
+                hoja.cell(n, c + 1).number_format = "#,##0.00"
+        for m in r["movimientos"]:
+            if m["debe"] and m["banco"]:
+                hoja.cell(m["fila"], titulos[1]["cargo"] + 1).fill = verde
+            if m["haber"]:
+                hoja.cell(m["fila"], titulos[1]["abono"] + 1).fill = naranja
+        fila = titulos[0]
+    else:
+        libro, llenas = _papel_completo(periodo) if cual == "actualizado" else (_abrir(crudo, "los papeles de trabajo"), [])
+        for celda in llenas:
+            celda.fill = verde
+        hoja = libro.worksheets[0]
+        formulas = {c.coordinate: c.value for f in hoja.iter_rows() for c in f if isinstance(c.value, str) and c.value.startswith("=")}
+        _resolver_sumas(libro, _abrir(crudo, "los papeles de trabajo", data_only=True))
+        fila = 1
     salida = BytesIO()
     libro.save(salida)
-    return f"Papeles de trabajo DB-CR {periodo}.xlsx", salida.getvalue()
+    hojas = vista_excel(salida.getvalue(), [fila])
+    anchos = [hoja.column_dimensions[x].width if x in hoja.column_dimensions else None for x in hojas[0]["letras"]]
+    hojas[0] |= {"formulas": formulas, "anchos": [round(a * 7 + 5) if a else None for a in anchos],
+                 "uniones": [[u.min_row, u.min_col, u.max_row - u.min_row + 1, u.max_col - u.min_col + 1] for u in hoja.merged_cells.ranges]}
+    return {"nombre": estado["archivos"][que]["nombre"], "hojas": hojas}
 
 
 def confirmar_asiento(periodo: str, respuesta: str) -> dict:

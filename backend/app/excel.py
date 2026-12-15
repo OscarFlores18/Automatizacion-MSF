@@ -357,7 +357,8 @@ def excel_txt_paso(paso: str, dep: dict) -> bytes:
             if d["estado"] != "corregido":
                 return None
             cambio = {"situacion_ib": d["situacion"] != d["situacion_antes"],
-                      "inscripcion_ib": d["inscripcion"] != d["inscripcion_antes"]}
+                      "inscripcion_ib": d["inscripcion"] != d["inscripcion_antes"],
+                      "iva": d["iva_movido"], "otros_conceptos": d["iva_movido"]}
             return [None, *[VERDE if cambio.get(c) else None for c in campos], VERDE, None]
 
         _hoja(libro, "TXT final", [*titulos, "Qué cambió", "AGIP"], (

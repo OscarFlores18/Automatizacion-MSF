@@ -9,7 +9,7 @@ import { ArcibaService, EnAgip } from './arciba.service';
 import { ConsultaAgipArciba } from './consulta-agip';
 import { ArcibaMarco } from './marco';
 
-type Filtro = 'todas' | 'revisar' | 'corregido' | '1' | '2' | '4';
+type Filtro = 'todas' | 'revisar' | 'corregido' | 'agip' | '1' | '2' | '4';
 
 const AGIP: Record<EstadoAgip, { texto: string; clase: string }> = {
   pendiente: { texto: 'Pendiente de consulta', clase: 'mf-badge-aviso' },
@@ -24,47 +24,49 @@ const AGIP: Record<EstadoAgip, { texto: string; clase: string }> = {
 
 /** Paso 4: el TXT final con sus columnas separadas, la categoría y el código antes y después, y AGIP. */
 @Component({
+  host: { class: 'cl-compacta' },
   imports: [ArcibaMarco, ConsultaAgipArciba, CuitPipe, DecimalPipe, FormsModule, Paginador],
   styles: `
-    .cl-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-    .cl-cat { padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 8px; background: #fff; font-size: 0.86rem; }
-    .cl-cat b { display: block; font-size: 0.95rem; }
+    .cl-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 20px; margin-top: 8px; }
+    .cl-buscar { width: 270px; margin-left: auto; }
     .cl-cambio { white-space: nowrap; font-family: var(--fuente-mono, monospace); }
     .cl-cambio s { color: var(--color-tenue); }
     tr.corregido td { background: #eef8f1; }
     tr.revisar td { background: #fff8e1; }
-    .cl-aviso { padding: 12px 14px; border: 1px solid #f2d49b; border-left: 4px solid var(--color-aviso, #d97706); border-radius: 8px; background: #fff8eb; font-size: 0.92rem; }
+    .cl-aviso summary { cursor: pointer; }
+    .cl-mas { margin-left: 6px; color: var(--color-acento); font-weight: 700; }
+    .cl-aviso { padding: 7px 12px; border: 1px solid #f2d49b; border-left: 4px solid var(--color-aviso, #d97706); border-radius: 8px; background: #fff8eb; font-size: 0.88rem; }
     .cl-editar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .cl-editar .mf-input { width: 130px; }
   `,
   template: `
     <app-arciba-marco ruta="/arciba/clasificacion">
       @if (s.datos(); as d) {
-        <div class="cl-aviso" role="note">
-          <b>Ojo:</b> en este paso el TXT y el Libro Mayor ya <b>no tienen las filas amarillas ni las naranjas</b>: se eliminaron de los dos
-          ({{ d.eliminadas.length | number }} líneas del TXT y {{ d.conteo_mayor.amarillo + d.conteo_mayor.naranja | number }} filas del mayor).
-          Acá se trabaja sobre lo que quedó: {{ d.totales.lineas_rp | number }} líneas.
-        </div>
-        <div class="cl-cats">
-          <div class="cl-cat"><b>1 · Contribuyente local</b>Se consulta en AGIP. IB: queda 1 con su Nro. de inscripción (11 cifras, con ceros adelante).</div>
-          <div class="cl-cat"><b>2 · Convenio Multilateral</b>CM o RS en AGIP, o un 1 con su CUIT o con un número 900: va el CUIT en el código.</div>
-          <div class="cl-cat"><b>4 · No inscripto</b>Código 00000000000 (once ceros).</div>
-        </div>
-        <p class="mf-ayuda m-0">El sistema no cambia una categoría por suposición: si un 1 no se buscó en AGIP queda <b>pendiente de revisión</b> y no se puede aprobar.
-          Lo que encuentre el bot queda guardado por CUIT para los próximos meses.</p>
+        <details class="cl-aviso">
+          <summary><b>Ojo:</b> acá ya <b>no están las filas amarillas ni las naranjas</b>. Quedan {{ d.totales.lineas_rp | number }} líneas.
+            <span class="cl-mas">Ver qué es 1, 2 y 4</span></summary>
+          <div class="cl-cats">
+            <div><b>1 · Contribuyente local.</b> Se consulta en AGIP. IB: queda 1 con su Nro. de inscripción (11 cifras, con ceros adelante).</div>
+            <div><b>2 · Convenio Multilateral.</b> CM o RS en AGIP, o un 1 con su CUIT o con un número 900: va el CUIT en el código.</div>
+            <div><b>4 · No inscripto.</b> Código 00000000000 (once ceros).</div>
+          </div>
+          <p class="m-0 mt-2">Se eliminaron {{ d.eliminadas.length | number }} líneas del TXT y {{ d.conteo_mayor.amarillo + d.conteo_mayor.naranja | number }} filas del mayor.
+            El sistema no cambia una categoría por suposición: si un 1 no se buscó en AGIP queda <b>pendiente de revisión</b> y no se puede aprobar.
+            Lo que encuentre el bot queda guardado por CUIT para los próximos meses.</p>
+        </details>
 
         <app-arciba-consulta-agip />
 
         <section class="mf-panel" aria-labelledby="t-cls">
           <div class="mf-panel-titulo"><h2 id="t-cls">TXT final ({{ d.totales.lineas_rp | number }} líneas, sin amarillo ni naranja)</h2>
             <span class="mf-sub">{{ d.cambiadas | number }} corregidas · {{ d.a_verificar.length | number }} CUIT pendientes de AGIP</span></div>
-          <div class="flex flex-wrap items-end gap-3 mb-3">
+          <div class="flex flex-wrap items-center gap-3 mb-2">
             <div class="cl-filtros" role="group" aria-label="Filtrar líneas">
               @for (f of filtros; track f.id) {
                 <button type="button" class="cl-filtro" [class.activo]="filtro() === f.id" [attr.aria-pressed]="filtro() === f.id" (click)="filtro.set(f.id); cargar(1)">{{ f.texto }}</button>
               }
             </div>
-            <label class="mf-campo"><span>Buscar</span><input class="mf-input" [(ngModel)]="buscar" (keyup.enter)="cargar(1)" placeholder="CUIT o razón social" /></label>
+            <input class="mf-input cl-buscar" type="search" aria-label="Buscar por CUIT o razón social" [(ngModel)]="buscar" (keyup.enter)="cargar(1)" placeholder="Buscar CUIT o razón social (Enter)" />
           </div>
           @if (lineas(); as t) {
             <div class="mf-scroll">
@@ -91,7 +93,7 @@ const AGIP: Record<EstadoAgip, { texto: string; clase: string }> = {
                             <button type="button" class="mf-btn-link" (click)="editando.set(null)">Cancelar</button>
                           </div>
                         } @else {
-                          <button type="button" class="mf-btn mf-btn-chico" [class.mf-btn-suave]="l.estado !== 'revisar'" (click)="editar(l)">Corregir</button>
+                          <button type="button" class="mf-btn mf-btn-mini" [class.mf-btn-suave]="l.estado !== 'revisar'" (click)="editar(l)">Corregir</button>
                         }
                       </td>
                     </tr>
@@ -101,29 +103,6 @@ const AGIP: Record<EstadoAgip, { texto: string; clase: string }> = {
             </div>
             <app-paginador [total]="t.total" [porPagina]="t.por_pagina" [pagina]="pagina()" (cambiar)="cargar($event)" />
           } @else { <p class="mf-sub m-0">Cargando…</p> }
-        </section>
-
-        <section class="mf-panel" aria-labelledby="t-corr">
-          <div class="mf-panel-titulo"><h2 id="t-corr">Corregidos con AGIP</h2><span class="mf-sub">{{ corregidos()?.total ?? 0 | number }} líneas con lo que figura en AGIP</span></div>
-          @if (corregidos(); as t) {
-            <div class="mf-scroll">
-              <table class="mf-tabla">
-                <thead><tr><th>Línea</th><th>CUIT</th><th>Razón social</th><th>En AGIP figura</th><th>Categoría</th><th>Código</th><th>Motivo</th></tr></thead>
-                <tbody>
-                  @for (l of t.filas; track l.indice) {
-                    <tr class="corregido">
-                      <td>{{ l.linea }}</td><td class="mono">{{ l.documento | cuit }}</td><td>{{ l.razon_social }}</td>
-                      <td><span class="mf-badge mf-badge-ok">{{ agip[l.agip].texto }}</span></td>
-                      <td class="cl-cambio">@if (l.situacion_antes !== l.situacion) { <s>{{ l.situacion_antes }}</s> → } {{ l.situacion }}</td>
-                      <td class="cl-cambio">@if (l.inscripcion_antes !== l.inscripcion) { <s>{{ l.inscripcion_antes }}</s> → } {{ l.inscripcion }}</td>
-                      <td class="text-sm">{{ l.motivo ?? '' }}</td>
-                    </tr>
-                  } @empty { <tr><td colspan="7" class="mf-tenue">Todavía no se corrigió ninguno: tocá «Buscar en AGIP».</td></tr> }
-                </tbody>
-              </table>
-            </div>
-            <app-paginador [total]="t.total" [porPagina]="t.por_pagina" [pagina]="paginaCorr()" (cambiar)="cargarCorregidos($event)" />
-          }
         </section>
       }
     </app-arciba-marco>
@@ -137,6 +116,7 @@ export class ClasificacionArciba {
     { id: 'todas', texto: 'Todas' },
     { id: 'revisar', texto: 'A revisar en AGIP' },
     { id: 'corregido', texto: 'Corregidas' },
+    { id: 'agip', texto: 'Corregidas con AGIP' },
     { id: '1', texto: 'Categoría 1' },
     { id: '2', texto: 'Categoría 2' },
     { id: '4', texto: 'Categoría 4' },
@@ -156,7 +136,6 @@ export class ClasificacionArciba {
       this.s.datos();
       untracked(() => {
         void this.cargar(this.pagina());
-        void this.cargarCorregidos(this.paginaCorr());
       });
     });
   }
@@ -168,20 +147,6 @@ export class ClasificacionArciba {
       this.lineas.set(await this.api.get<Pagina<LineaTxtFinal>>(`periodos/${id}/depuracion/txt-final`,
         { pagina, filtro: this.filtro(), buscar: this.buscar }));
       this.pagina.set(pagina);
-    } catch (e) {
-      this.s.error.set(explicar(e));
-    }
-  }
-
-  protected readonly corregidos = signal<Pagina<LineaTxtFinal> | null>(null);
-  protected readonly paginaCorr = signal(1);
-
-  async cargarCorregidos(pagina: number) {
-    const id = this.s.periodo.id();
-    if (!id || this.s.sinMayor()) return;
-    try {
-      this.corregidos.set(await this.api.get<Pagina<LineaTxtFinal>>(`periodos/${id}/depuracion/txt-final`, { pagina, filtro: 'agip' }));
-      this.paginaCorr.set(pagina);
     } catch (e) {
       this.s.error.set(explicar(e));
     }

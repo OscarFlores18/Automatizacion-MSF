@@ -85,7 +85,7 @@ def test_generar_y_descargar(api):
     revision = api.post("/api/retenciones/revisar", content=TXT).json()
     assert revision["periodo"] == "2026112" and revision["lineas"] == 3 and revision["avisos"]
 
-    r = api.post("/api/retenciones", params={"nombre": "er-30712265546-AAAAMMQ-6-LOTERAAAA.txt", "periodo": "2026112"}, content=TXT)
+    r = api.post("/api/retenciones", params={"nombre": "er-30000000015-AAAAMMQ-6-LOTERAAAA.txt", "periodo": "2026112"}, content=TXT)
     assert r.status_code == 201, r.text
     hecho = r.json()
     assert hecho["txt"] == "ER-30709250538-2026112-6-LOTE1.txt" and hecho["zip"] == "ER-30709250538-2026112-6-LOTE1.zip"

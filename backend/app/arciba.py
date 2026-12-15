@@ -165,6 +165,11 @@ def a_importe(texto: str) -> Decimal | None:
     return Decimal(texto.replace(",", "."))
 
 
+def formato_importe(valor: Decimal) -> str:
+    """Decimal -> «0000000001234,56» (16 lugares, como todos los importes del diseño)."""
+    return f"{valor:.2f}".replace(".", ",").zfill(16)
+
+
 def es_numero(texto: str) -> bool:
     return re.fullmatch(r"[0-9]+", texto) is not None
 

@@ -50,6 +50,31 @@ def test_el_bot_pide_la_cuenta_y_manda_los_cuit_de_los_1(api, monkeypatch):
     assert [c["documento"] for c in pedido["cuits"]] == [CUIT_SIN_VERIFICAR] and pedido["aunque"] is False
 
 
+def test_se_puede_volver_a_buscar_lo_que_ya_busco_el_bot(api, monkeypatch):
+    from app import cuenta
+
+    url = preparar(api)
+    monkeypatch.setattr(cuenta, "leer", lambda nombre: {"usuario": "prueba"})
+    pedidos = []
+
+    def iniciar(periodo, titulo, trabajo):
+        monkeypatch.setattr(earciba_consulta, "consultar", lambda p, per, cuits, aunque=False: pedidos.append([c["documento"] for c in cuits]))
+        trabajo(None)
+        return procesos.Proceso(id="x", periodo=periodo, titulo=titulo)
+
+    monkeypatch.setattr(procesos, "iniciar", iniciar)
+    buscar = lambda **k: api.post(f"{url}/earciba/consultar-cuit", json=k).status_code  # noqa: E731
+    earciba_consulta._guardar(CUIT_SIN_VERIFICAR, "CM", arciba.CONVENIO, None, "CM")
+    d = api.get(f"{url}/depuracion").json()
+    assert d["a_verificar"] == [] and [v["documento"] for v in d["ya_buscados"]] == [CUIT_SIN_VERIFICAR]
+    assert buscar() == 409  # no queda ninguno pendiente
+    assert buscar(de_nuevo=True) == 202 and pedidos == [[CUIT_SIN_VERIFICAR]]
+    # Lo que corrigió una persona no se pisa.
+    api.put(f"/api/contribuyentes/{CUIT_SIN_VERIFICAR}", json={"situacion": "4", "inscripcion": None,
+                                                              "fuente": "AGIP e-ARCIBA (consulta manual) · NI", "motivo": "x"})
+    assert api.get(f"{url}/depuracion").json()["ya_buscados"] == [] and buscar(de_nuevo=True) == 409
+
+
 E = earciba_consulta
 ORIGINAL = {"id": 101, "nombre": "Original", "estado": E.PRESENTADA}
 NUEVA = {"id": 104, "nombre": "Rectificativa 1", "estado": E.ABIERTA}
@@ -128,6 +153,7 @@ def test_agrega_consulta_y_elimina_solo_la_ddjj_nueva(api, monkeypatch):
     assert r["estado"] == "terminado" and r["ddjj"] == "Rectificativa 1" and [c["en"] for c in r["corregidos"]] == ["IB"]
     assert pagina.hecho == ["Nueva DDJJ", "Guardar", "abrir R/P", "Eliminar", "Si"]
     assert pagina.ddjj == [ORIGINAL] and not errores
+    assert r["busqueda"] == {"hechos": 1, "total": 1, "documento": CUIT_SIN_VERIFICAR, "razon_social": "X"}
 
 
 def test_si_la_lista_no_contesta_no_agrega_nada(api, monkeypatch):

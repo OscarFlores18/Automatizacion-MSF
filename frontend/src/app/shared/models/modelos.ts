@@ -227,7 +227,8 @@ export interface Proceso {
   fin: string | null;
   resultado: {
     carpeta?: string; registros?: number; errores?: number; avisos?: number;
-    /** Bot de consulta de CUIT en AGIP. */
+    /** Bot de consulta de CUIT en AGIP: se va completando mientras busca. */
+    busqueda?: { hechos: number; total: number; documento: string; razon_social: string };
     corregidos?: { documento: string; razon_social: string; en: string; situacion: string; inscripcion: string | null }[];
     sin_resolver?: { documento: string; razon_social: string; leido: string; motivo: string }[];
   };
@@ -369,7 +370,12 @@ export interface VistaDepuracion {
     diferencia: string;
     total_cliente: string;
     lineas: LineaCliente[];
+    /** Una persona aceptó seguir con esta diferencia. */
+    diferencia_aceptada: boolean;
+    /** Las líneas que más se acercan sin pasarse (null = no hace falta o no hay). */
+    propuesta: { indices: number[]; lineas: number[]; suma: string; diferencia: string } | null;
   };
+  lineas_con_error: LineaConError[];
   conteo_mayor: { amarillo: number; naranja: number; quedan: number };
   eliminadas: {
     archivo: 'RP' | 'NC'; indice: number; linea: number; color: 'amarillo' | 'naranja'; motivo: string;
@@ -377,6 +383,8 @@ export interface VistaDepuracion {
   }[];
   correcciones: { linea: number; documento: string; razon_social: string; campo: string; antes: string; despues: string; motivo: string }[];
   a_verificar: { documento: string; razon_social: string; inscripcion: string; lineas: number; importe: string }[];
+  /** Los que el bot ya buscó en AGIP: se pueden volver a buscar. */
+  ya_buscados: { documento: string; razon_social: string }[];
   totales: {
     txt_rp: string; txt_nc: string; txt_a_pagar: string;
     sacado_amarillo_rp: string; sacado_amarillo_nc: string; sacado_naranja: string;
@@ -393,6 +401,13 @@ export interface VistaDepuracion {
   aprobacion: Aprobacion;
   /** El OK de una persona en cada paso: habilita el siguiente. */
   revision: Record<PasoRevision, EstadoPaso>;
+}
+
+/** Una línea del TXT final con un error de formato, y qué decidió la persona (null = falta decidir). */
+export interface LineaConError {
+  clave: string; linea: number; campo: string; mensaje: string; decision: 'mover' | 'dejar' | null;
+  documento: string; razon_social: string; comprobante: string; operacion: string;
+  monto: string; iva: string; otros: string; total: string; se_puede_mover: boolean;
 }
 
 export type PasoRevision = 'conciliacion' | 'calculo' | 'clasificacion' | 'archivos';
@@ -413,7 +428,12 @@ export interface FilaExcel { n: number; celdas: CeldaExcel[] }
 export interface LibroExcel { nombre: string; hojas: VistaExcel[] }
 
 /** El TXT final tal cual se baja, línea por línea (RP y, si hay, NC). */
-export interface TxtFinalVista { archivos: { tipo: 'RP' | 'NC'; nombre: string; lineas: string[]; largo: number }[] }
+export interface TxtFinalVista { archivos: { tipo: 'RP' | 'NC'; nombre: string; lineas: string[]; largo: number;
+  /** Dónde está cada campo en la línea. */
+  campos: CampoTxt[];
+  /** Qué línea era cada una en el TXT de SAP. */
+  sap: number[] }[] }
+export interface CampoTxt { titulo: string; desde: number; largo: number }
 
 export interface VistaExcel {
   hoja: string;
@@ -455,3 +475,7 @@ export interface LineaTxtFinal {
   agip: EstadoAgip;
   estado: 'corregido' | 'revisar' | 'ok';
 }
+
+/** Versión nueva en GitHub Releases. */
+export interface InfoActualizacion { actual: string; ultima: string | null; hay_nueva: boolean; notas: string; pagina: string | null; tamano: number; puede_instalar: boolean }
+export interface EstadoActualizacion { estado: 'inactivo' | 'bajando' | 'instalando' | 'error'; porcentaje: number; mensaje: string }

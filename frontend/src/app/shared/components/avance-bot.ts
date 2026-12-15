@@ -64,7 +64,7 @@ const TITULOS: Record<Proceso['estado'], string> = {
       </div>
 
       @if (corriendo()) {
-        @if (p.total) {
+        @if (p.total && conBarra()) {
           <div>
             <p class="ab-paso"><b>{{ p.paso }}</b><span>Paso {{ p.actual }} de {{ p.total }}</span></p>
             <div class="pr-barra" role="progressbar" [attr.aria-label]="'Avance: ' + p.paso" [attr.aria-valuenow]="p.actual" aria-valuemin="0" [attr.aria-valuemax]="p.total"><span [style.width.%]="porcentaje()"></span></div>
@@ -95,6 +95,9 @@ export class AvanceBot implements OnDestroy {
   readonly nombre = input('Bot');
   /** Cómo se dice que terminó bien, si «Listo» confunde (los de ARBA frenan antes de subir). */
   readonly alTerminar = input('');
+
+  /** En falso si la pantalla muestra su propia barra (la búsqueda de CUIT). */
+  readonly conBarra = input(true);
 
   private readonly ahora = signal(Date.now());
   private readonly reloj = setInterval(() => this.corriendo() && this.ahora.set(Date.now()), 1000);

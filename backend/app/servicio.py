@@ -332,8 +332,13 @@ def depurar(s: Session, periodo_id: str) -> dict:
     if analisis.get("error"):
         raise ErrorDeUso("El Libro Mayor no se pudo leer: elegí las columnas en la pantalla del Libro Mayor.")
     ev = evaluar(s, periodo_id)
+    decisiones = mayor.decisiones(periodo_id)
     resultado = depuracion.depurar(analisis, ev, contribuyentes_de(s, ev.documentos),
-                                   ajustes.leer()["cliente_descuento_nc"], mayor.decisiones(periodo_id).get("descuento"))
+                                   ajustes.leer()["cliente_descuento_nc"], decisiones.get("descuento"),
+                                   decisiones.get("lineas_resueltas"))
+    resultado["lineas_resueltas"] = decisiones.get("lineas_resueltas") or {}
+    aceptada = decisiones.get("diferencia_aceptada")
+    resultado["descuento"]["diferencia_aceptada"] = bool(aceptada) and aceptada == _diferencia(resultado)
     avisos = []
     if analisis["pago"]["elegido"] is None:
         avisos.append("Falta confirmar cuál es el pago del mes anterior en el Libro Mayor.")
@@ -358,23 +363,112 @@ def depurar(s: Session, periodo_id: str) -> dict:
     return resultado
 
 
+def _diferencia(resultado: dict) -> dict:
+    """Lo que una persona acepta al seguir con una diferencia: vale solo para estas líneas y este importe."""
+    d = resultado["descuento"]
+    return {"elegidas": d["elegidas"], "objetivo": d["objetivo"], "diferencia": d["diferencia"]}
+
+
+def lineas_con_error(resultado: dict) -> list[dict]:
+    """Las líneas del TXT final con error de formato, y las que una persona ya resolvió."""
+    from .depuracion import clave_linea
+
+    def fila(linea: int, r: dict, clave: str, campo: str, mensaje: str, decision: str | None) -> dict:
+        iva, otros = (arciba.a_importe(r[c]) for c in ("iva", "otros_conceptos"))
+        return {"clave": clave, "linea": linea, "campo": campo, "mensaje": mensaje, "decision": decision,
+                "documento": r["documento"], "razon_social": r["razon_social"].strip(),
+                "comprobante": _comprobante(r), "operacion": "Retención" if r["tipo_operacion"] == "1" else "Percepción",
+                "monto": str(arciba.a_importe(r["monto_comprobante"]) or 0), "iva": str(iva or 0), "otros": str(otros or 0),
+                "total": str(arciba.a_importe(r["total"]) or 0), "se_puede_mover": campo == "iva" and bool(iva) and otros is not None}
+
+    salida = [fila(m["linea"], m["registro"], m["clave"], "iva", next(
+        (p.mensaje for p in arciba.validar_rp(m["registro"]) if p.campo == "iva"), ""), "mover") for m in resultado["iva_movido"]]
+    for linea, r in resultado["final_rp"]:
+        for p in arciba.validar_rp(r):
+            if p.nivel == "error":
+                clave = clave_linea(linea, r, p.campo)
+                decision = "dejar" if resultado["lineas_resueltas"].get(clave) == "dejar" else None
+                salida.append(fila(linea, r, clave, p.campo, p.mensaje, decision))
+    return sorted(salida, key=lambda f: (f["linea"], f["campo"]))
+
+
 def impedimentos_depurado(resultado: dict) -> list[str]:
     """Por qué el TXT final todavía no se puede subir a e-ARCIBA (vacío = se puede)."""
     motivos = []
-    errores = sorted({f"Línea {linea}: {p.mensaje}" for linea, r in resultado["final_rp"]
-                      for p in arciba.validar_rp(r) if p.nivel == "error"})
+    errores = list(dict.fromkeys(f"Línea {f['linea']}: {f['mensaje']}" for f in lineas_con_error(resultado) if not f["decision"]))
     if errores:
-        motivos.append(f"El TXT final tiene {len(errores)} errores de formato. " + " · ".join(errores[:3]))
+        motivos.append(f"El TXT final tiene {len(errores)} {'error' if len(errores) == 1 else 'errores'} de formato. " + " · ".join(errores[:3]))
     if resultado["a_verificar"]:
         motivos.append(f"Faltan verificar en AGIP {len(resultado['a_verificar'])} contribuyentes locales (1).")
     d = resultado["descuento"]
-    if d["estado"] == "sin_combinacion" or (d["estado"] in ("exacta", "manual") and d["diferencia"] != "0.00"):
+    if not d["diferencia_aceptada"] and (
+            d["estado"] == "sin_combinacion" or (d["estado"] in ("exacta", "manual") and d["diferencia"] != "0.00")):
         motivos.append("Las líneas descontadas al cliente no suman lo mismo que las notas de crédito no encontradas.")
     if resultado["totales"]["notas_pendientes"]:
         motivos.append("Hay notas de crédito del TXT sin decidir (Conciliación).")
     if not resultado["final_rp"]:
         motivos.append("El TXT final no tiene líneas.")
     return motivos
+
+
+def propuesta_descuento(resultado: dict) -> dict | None:
+    """Las líneas del cliente que más se acercan al total a descontar sin pasarse. Solo se propone."""
+    from .depuracion import mas_cercana
+
+    d = resultado["descuento"]
+    cerca = mas_cercana([(x["indice"], Decimal(x["total"])) for x in d["lineas"]], Decimal(d["objetivo"]))
+    if not cerca:
+        return None
+    indices, suma = cerca
+    return {"indices": indices, "lineas": [x["linea"] for x in d["lineas"] if x["indice"] in indices],
+            "suma": f"{suma:.2f}", "diferencia": f"{Decimal(d['objetivo']) - suma:.2f}"}
+
+
+def _resolver(s: Session, periodo_id: str, cambios: dict) -> None:
+    """Guarda una decisión tomada en Aprobación. Los OK de los pasos siguen valiendo: lo único que
+    cambió es lo que la persona acaba de decidir viendo su efecto. La aprobación sí se pide de nuevo."""
+    from . import mayor
+
+    valian = all(r["vigente"] for r in revision(periodo_id, depurar(s, periodo_id)).values())
+    for clave, valor in cambios.items():
+        mayor.decidir(periodo_id, clave, valor)
+    if valian:
+        huellas = huellas_pasos(depurar(s, periodo_id))
+        guardadas = mayor.decisiones(periodo_id)["revision"]
+        mayor.decidir(periodo_id, "revision", {p: {**g, "huella": huellas[p]} for p, g in guardadas.items()})
+
+
+def resolver_linea(s: Session, periodo_id: str, clave: str, accion: str | None) -> None:
+    resultado = depurar(s, periodo_id)
+    f = next((f for f in lineas_con_error(resultado) if f["clave"] == clave), None)
+    if not f:
+        raise ErrorDeUso("Esa línea ya no tiene ese error: actualizá la pantalla.")
+    if accion == "mover" and not f["se_puede_mover"]:
+        raise ErrorDeUso("En esa línea no hay un IVA para pasar a Otros conceptos.")
+    resueltas = {k: v for k, v in resultado["lineas_resueltas"].items() if k != clave}
+    _resolver(s, periodo_id, {"lineas_resueltas": {**resueltas, clave: accion} if accion else resueltas})
+
+
+def resolver_descuento(s: Session, periodo_id: str, accion: str) -> None:
+    """propuesta | nada (no se descuenta nada) | actual (lo que está elegido) | deshacer."""
+    if accion == "deshacer":
+        return _resolver(s, periodo_id, {"descuento": None, "diferencia_aceptada": None})
+    resultado = depurar(s, periodo_id)
+    d = resultado["descuento"]
+    if accion == "propuesta":
+        propuesta = propuesta_descuento(resultado)
+        if not propuesta:
+            raise ErrorDeUso("No hay una combinación para proponer: elegí las líneas en Conciliación.")
+        elegidas = propuesta["indices"]
+    else:
+        elegidas = [] if accion == "nada" else d["elegidas"]
+    suma = sum((Decimal(x["total"]) for x in d["lineas"] if x["indice"] in elegidas), Decimal("0.00"))
+    diferencia = Decimal(d["objetivo"]) - suma
+    if diferencia < 0:
+        raise ErrorDeUso(f"Las líneas elegidas suman {importe_ar(f'{-diferencia:.2f}')} de más: se declararía menos de lo que corresponde. "
+                         "Sacá alguna en Conciliación.")
+    _resolver(s, periodo_id, {"descuento": elegidas, "diferencia_aceptada": {
+        "elegidas": sorted(elegidas), "objetivo": d["objetivo"], "diferencia": f"{diferencia:.2f}"}})
 
 
 def huella_depurado(resultado: dict) -> str:

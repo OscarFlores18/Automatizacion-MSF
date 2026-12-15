@@ -16,6 +16,7 @@ Nada de esto toca e-ARCIBA ni el TXT original: arma archivos nuevos.
 from __future__ import annotations
 
 import unicodedata
+from bisect import bisect_right
 from decimal import Decimal
 from itertools import combinations
 
@@ -24,7 +25,10 @@ from .db import Contribuyente
 from .servicio import Evaluacion
 
 CENTAVO = Decimal("0.01")
-MAXIMO_EXHAUSTIVO = 18  # con más líneas del cliente no se prueban todas las combinaciones
+FUENTE_BOT = "AGIP e-ARCIBA (bot)"  # así empieza la fuente de lo que leyó el bot
+IVA_A_OTROS = "El IVA pasó a «Otros conceptos» (lo decidió una persona en Aprobación)"
+MAXIMO_EXHAUSTIVO = 18  # hasta acá se prueban de a una, buscando la de menos líneas
+MAXIMO_LINEAS = 32  # con más líneas del cliente no se prueban todas las combinaciones
 
 
 def _normalizar(texto: str) -> str:
@@ -73,7 +77,42 @@ def combinacion_exacta(importes: list[tuple[int, Decimal]], objetivo: Decimal) -
             for grupo in combinations(centavos, n):
                 if sum(c for _, c in grupo) == meta:
                     return sorted(clave for clave, _ in grupo)
+    elif (cerca := mas_cercana(importes, objetivo)) and cerca[1] == objetivo:
+        return cerca[0]
     return None
+
+
+def mas_cercana(importes: list[tuple[int, Decimal]], objetivo: Decimal) -> tuple[list[int], Decimal] | None:
+    """Las líneas que más se acercan a ``objetivo`` SIN pasarse, y cuánto suman. Prueba todas las
+    combinaciones (arma las de cada mitad y las cruza). None si ninguna entra o son demasiadas."""
+    meta = int(objetivo / CENTAVO)
+    centavos = [(clave, int(importe / CENTAVO)) for clave, importe in importes if importe > 0]
+    if meta <= 0 or not centavos or len(centavos) > MAXIMO_LINEAS:
+        return None
+
+    def sumas(parte: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        todas = [(0, 0)]  # (suma, líneas elegidas como bits)
+        for n, (_, c) in enumerate(parte):
+            todas += [(s + c, m | 1 << n) for s, m in todas if s + c <= meta]
+        return todas
+
+    medio = len(centavos) // 2
+    una, otra = centavos[:medio], centavos[medio:]
+    de_otra = sorted(sumas(otra), key=lambda x: (x[0], -x[1].bit_count()))
+    solo_sumas = [s for s, _ in de_otra]
+    mejor = (0, 0, 0, 0)  # suma, -cantidad de líneas, bits de una mitad, bits de la otra
+    for s, m in sumas(una):
+        s2, m2 = de_otra[bisect_right(solo_sumas, meta - s) - 1]
+        mejor = max(mejor, (s + s2, -(m.bit_count() + m2.bit_count()), m, m2))
+    if not mejor[0]:
+        return None
+    claves = [c for parte, bits in ((una, mejor[2]), (otra, mejor[3])) for n, (c, _) in enumerate(parte) if bits >> n & 1]
+    return sorted(claves), mejor[0] * CENTAVO
+
+
+def clave_linea(linea: int, r: arciba.Registro, campo: str) -> str:
+    """Identifica un dato de una línea: si se carga otro TXT, lo que se decidió sobre ese dato no vale."""
+    return "|".join((str(linea), r["documento"], r["nro_comprobante"], campo, r.get(campo, "").strip()))
 
 
 def _d(texto: str | None) -> Decimal:
@@ -88,6 +127,11 @@ def _importe(r: arciba.Registro, campo: str) -> Decimal:
     return arciba.a_importe(r[campo]) or Decimal("0.00")
 
 
+def lo_busco_el_bot(c: Contribuyente | None) -> bool:
+    """Lo último que se sabe de ese CUIT lo leyó el bot en AGIP (no lo cargó una persona ni vino de un archivo)."""
+    return bool(c and c.verificado and (c.fuente or "").startswith(FUENTE_BOT))
+
+
 def estado_agip(situacion: str, c: Contribuyente | None) -> str:
     """Qué se sabe de AGIP para ese CUIT. Solo los 1 se buscan; sin una consulta guardada queda pendiente."""
     if not (c and c.verificado):
@@ -100,9 +144,11 @@ def estado_agip(situacion: str, c: Contribuyente | None) -> str:
 
 
 def depurar(analisis: dict, ev: Evaluacion, contribuyentes: dict[str, Contribuyente],
-            cliente: str, elegidas_a_mano: list[int] | None) -> dict:
+            cliente: str, elegidas_a_mano: list[int] | None, lineas_resueltas: dict[str, str] | None = None) -> dict:
     """``analisis``: servicio.analizar_mayor; ``elegidas_a_mano``: índices de ev.operaciones del cliente,
-    si una persona eligió cuáles descontar (None = automático)."""
+    si una persona eligió cuáles descontar (None = automático); ``lineas_resueltas``: lo que una persona
+    decidió sobre líneas con error de formato (clave_linea → «mover» el IVA a Otros conceptos | «dejar»)."""
+    lineas_resueltas = lineas_resueltas or {}
     movimientos = analisis["movimientos"]
     pago = analisis["pago"]["elegido"]
     sin_pago = {pago} if pago else ({analisis["pago"]["sugerido"]} if pago is None else set())
@@ -201,7 +247,8 @@ def depurar(analisis: dict, ev: Evaluacion, contribuyentes: dict[str, Contribuye
         txt_original.append({"linea": linea, "registro": tal_cual, "color": c, "motivo": por})
 
     # 4. TXT final con la situación corregida.
-    final_rp, correcciones, a_verificar, detalle = [], [], {}, []
+    final_rp, correcciones, a_verificar, detalle, iva_movido = [], [], {}, [], []
+    ya_buscados: dict[str, dict] = {}  # los que el bot ya buscó en AGIP: se pueden volver a buscar
     for i, (linea, r) in enumerate(ev.operaciones):
         if i in sacar_rp:
             continue
@@ -227,23 +274,35 @@ def depurar(analisis: dict, ev: Evaluacion, contribuyentes: dict[str, Contribuye
             r[campo] = despues
             correcciones.append({"linea": linea, "documento": documento, "razon_social": r["razon_social"].strip(),
                                  "campo": campo, "antes": antes, "despues": despues, "motivo": por})
+        clave_iva = clave_linea(linea, r, "iva")
+        movido = lineas_resueltas.get(clave_iva) == "mover"
+        if movido:  # el total no cambia: lo que se resta del comprobante es lo mismo
+            despues = {"iva": arciba.formato_importe(Decimal("0.00")),
+                       "otros_conceptos": arciba.formato_importe(_importe(r, "otros_conceptos") + _importe(r, "iva"))}
+            iva_movido.append({"clave": clave_iva, "linea": linea, "registro": dict(r)})
+            for campo, valor in despues.items():
+                correcciones.append({"linea": linea, "documento": documento, "razon_social": r["razon_social"].strip(),
+                                     "campo": campo, "antes": r[campo], "despues": valor, "motivo": IVA_A_OTROS})
+            r.update(despues)
         c = contribuyentes.get(documento)
         if r["situacion_ib"] == arciba.LOCAL and not (c and c.verificado):
             v = a_verificar.setdefault(documento, {"documento": documento, "razon_social": r["razon_social"].strip(),
                                                    "inscripcion": r["inscripcion_ib"], "lineas": 0, "importe": Decimal(0)})
             v["lineas"] += 1
             v["importe"] += _importe(r, "total")
+        if lo_busco_el_bot(c):
+            ya_buscados.setdefault(documento, {"documento": documento, "razon_social": r["razon_social"].strip()})
         final_rp.append((linea, r))
         padron = del_padron_por_linea.get(linea, [])
         originales = {c["campo"]: c["original"] for c in padron}
-        motivos = list(dict.fromkeys([c["motivo"] for c in padron if c.get("motivo")] + ([por] if cambios else [])))
+        motivos = list(dict.fromkeys([c["motivo"] for c in padron if c.get("motivo")] + ([por] if cambios else []) + ([IVA_A_OTROS] if movido else [])))
         detalle.append({
             "linea": linea, "indice": i, "documento": documento, "razon_social": r["razon_social"].strip(),
             "comprobante": f"{r['letra']} {r['nro_comprobante'].lstrip('0') or '0'}".strip(), "fecha": r["fecha"],
             "total": _s(_importe(r, "total")),
             "situacion_antes": originales.get("situacion_ib", antes["situacion_ib"]), "situacion": r["situacion_ib"],
             "inscripcion_antes": originales.get("inscripcion_ib", antes["inscripcion_ib"]), "inscripcion": r["inscripcion_ib"],
-            "motivo": " · ".join(motivos) or None,
+            "motivo": " · ".join(motivos) or None, "iva_movido": movido,
             "agip": estado_agip(r["situacion_ib"], c),
             "estado": "corregido" if motivos else ("revisar" if r["situacion_ib"] == arciba.LOCAL and not (c and c.verificado) else "ok"),
         })
@@ -287,10 +346,12 @@ def depurar(analisis: dict, ev: Evaluacion, contribuyentes: dict[str, Contribuye
         "final_rp": final_rp,
         "final_nc": final_nc,
         "final_detalle": detalle,
+        "iva_movido": iva_movido,
         "txt_original": txt_original,
         "fila_titulos_mayor": analisis.get("fila_titulos"),
         "correcciones": correcciones + del_padron,
         "a_verificar": [{**v, "importe": _s(v["importe"])} for v in sorted(a_verificar.values(), key=lambda v: v["razon_social"])],
+        "ya_buscados": sorted(ya_buscados.values(), key=lambda v: v["razon_social"]),
         "totales": {
             "txt_rp": _s(total_rp), "txt_nc": _s(total_notas), "txt_a_pagar": _s(total_rp - total_notas),
             "sacado_amarillo_rp": _s(sacado("amarillo", "RP")), "sacado_amarillo_nc": _s(sacado("amarillo", "NC")),
