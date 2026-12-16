@@ -286,7 +286,16 @@ function aceptar() {
 CUENTAS = ["Caja", "Impuesto al Débito", "IVA Crédito Fiscal", "Impuesto al Crédito", "Impuesto Ley Computable"]
 
 
-def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS, excel=None):
+# El cartel de cookies que sale tarde y tapa la pantalla, con la lista de cuentas ya abierta. Un clic
+# del mouse afuera de la lista la cierra.
+COOKIES = """<div id="onetrust-banner-sdk" hidden style="position:fixed;inset:0;z-index:99;background:#fff">
+<button id="onetrust-accept-btn-handler" onclick="document.title='aceptadas'">Aceptar todas las cookies</button>
+<button id="onetrust-reject-all-handler" onclick="uno('#onetrust-banner-sdk').hidden = true">Rechazarlas todas</button></div>
+<script>const abrirLista = abrir; abrir = () => { abrirLista(); ver('#onetrust-banner-sdk'); };
+document.addEventListener('mousedown', e => { const l = uno('.fafselector'); if (l && !l.contains(e.target) && !e.target.closest('.action')) l.remove(); });</script>"""
+
+
+def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS, excel=None, extra=""):
     from contextlib import contextmanager
 
     pytest.importorskip("playwright")
@@ -296,7 +305,7 @@ def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS, excel=None):
     cuerpos = {
         "/NXV/inicio": f"<b id='resaltarCompania'>Otra SA</b><ul id='compania-lista'><li class='licomp'><a href='/NXV/Relogin?tenant=2'>Esba Florida SA</a></li></ul>{menu}",
         "/NXV/Relogin": f"<b id='resaltarCompania'>Esba Florida SA</b>{menu}",
-        "/NXV/contabilidad/mayor": PANTALLA.replace("CUENTAS", json.dumps(cuentas)),
+        "/NXV/contabilidad/mayor": PANTALLA.replace("CUENTAS", json.dumps(cuentas)) + extra,
     }
 
     def contestar(ruta):
@@ -320,12 +329,13 @@ def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS, excel=None):
     return xubio
 
 
-def test_el_bot_baja_el_mayor_de_esba_con_los_filtros(api, monkeypatch):
+@pytest.mark.parametrize("extra", ["", COOKIES], ids=["limpio", "con cartel de cookies"])
+def test_el_bot_baja_el_mayor_de_esba_con_los_filtros(api, monkeypatch, extra):
     from app import procesos
 
-    xubio = _xubio_falso(monkeypatch, "<a href='/NXV/contabilidad/mayor'>Libro Mayor</a>")
+    xubio = _xubio_falso(monkeypatch, "<a href='/NXV/contabilidad/mayor'>Libro Mayor</a>", extra=extra)
     p = procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t")
-    assert xubio.bajar_mayor(p, "2026-11") == {"movimientos": 5}
+    assert xubio.bajar_mayor(p, "2026-11") == {"movimientos": 5}  # y con el cartel: lo rechaza y sigue
     r = api.get(URL).json()
     assert r["archivos"]["mayor"] | {"cargado": "", "tamano": 0} == {"nombre": "libro mayor imp debito y credito noviembre 2026.xlsx", "origen": "Bot de Xubio", "cargado": "", "tamano": 0}
 

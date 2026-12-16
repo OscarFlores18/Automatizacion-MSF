@@ -52,6 +52,12 @@ def es_de_xubio(url: str) -> bool:
     return partes.scheme == "https" and (host == "xubio.com" or host.endswith(".xubio.com"))
 
 
+def _sin_cartel_de_cookies(pagina) -> None:
+    """El cartel de cookies sale cuando quiere y tapa los botones de abajo: apenas estorba, se
+    rechazan. Se aprieta desde la página y no con el mouse, que cerraría la lista de cuentas abierta."""
+    pagina.add_locator_handler(pagina.locator("#onetrust-reject-all-handler"), lambda boton: boton.evaluate("b => b.click()"))
+
+
 def ingresar(pagina, p: Proceso) -> None:
     from playwright.sync_api import Error
 
@@ -65,9 +71,6 @@ def ingresar(pagina, p: Proceso) -> None:
         pagina.goto(INGRESO, wait_until="domcontentloaded", timeout=60_000)
         adentro.or_(campo).or_(continuar).first.wait_for(timeout=60_000)
         if campo.is_visible():
-            rechazar = pagina.locator("#onetrust-reject-all-handler")  # cookies: solo las necesarias
-            if rechazar.count() and rechazar.is_visible():
-                rechazar.click()
             campo.fill(usuario)
             pagina.locator(".form-login-button-email").click()
             pagina.locator("#Password").wait_for(state="visible")
@@ -235,6 +238,7 @@ def _traer_excel(pagina, p: Proceso, periodo: str, pasos: list[str]) -> bytes:
     from playwright.sync_api import Error
 
     fechas, total = debito_credito.resumen(periodo), len(pasos)
+    _sin_cartel_de_cookies(pagina)
     p.avance(pasos[1], 2, total)
     ingresar(pagina, p)
     p.seguir()

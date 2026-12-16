@@ -54,7 +54,11 @@ def abrir():
                 raise ErrorDeUso("Se cerró la ventana de Chrome del bot antes de terminar. No la cierres mientras trabaja.") from e
             raise ErrorDeUso("La página dejó de responder o cambió mientras el bot trabajaba. Probá de nuevo en unos minutos.") from e
         finally:
-            contexto.close()
+            try:
+                contexto.close()
+            except Error as e:  # ya la habían cerrado: que no tape el motivo de verdad
+                if not cerrado(e):
+                    raise
 
 
 def capturas(desde: str | None = None, hasta: str | None = None) -> list[dict]:
