@@ -9,8 +9,10 @@ import { Alerta } from '../../shared/components/alerta';
 import { AvanceBot } from '../../shared/components/avance-bot';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Icono } from '../../shared/components/icono';
+import { Manual } from '../../shared/components/manual';
 import { Plegable } from '../../shared/components/plegable';
 import { GeneradoRetenciones, RevisionRetenciones, nombresMeses } from '../../shared/models/modelos';
+import { DatosManualArba, manualRetenciones } from '../../shared/manual-arba';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 import Swal from 'sweetalert2';
 
@@ -21,6 +23,9 @@ interface Hecho {
   carpeta: string;
   txt: string;
   zip: string;
+  /** Al retomar una quincena vieja no se sabe. */
+  lineas?: number;
+  total_retencion?: string;
 }
 
 interface Generado {
@@ -75,7 +80,7 @@ const LLEGO = 'El bot llegó al formulario y frenó';
  * frena. No crea, no sube ni modifica nada en ARBA. Abajo queda el historial para retomar.
  */
 @Component({
-  imports: [Alerta, AvanceBot, CuitPipe, DatePipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable],
+  imports: [Alerta, AvanceBot, CuitPipe, DatePipe, DecimalPipe, Encabezado, FormsModule, Icono, Manual, Plegable],
   styles: `
     .rt-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
     @media (max-width: 1100px) { .rt-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -114,7 +119,9 @@ const LLEGO = 'El bot llegó al formulario y frenó';
     .rt-archivos a { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; }
   `,
   template: `
-    <app-encabezado titulo="ARBA Retenciones" bajada="Por quincena: del 1 al 15 y del 16 a fin de mes. Del TXT salen el Excel, el TXT con el nombre de ARBA y el ZIP para cargar por lote." />
+    <app-encabezado titulo="ARBA Retenciones" bajada="Por quincena: del 1 al 15 y del 16 a fin de mes. Del TXT salen el Excel, el TXT con el nombre de ARBA y el ZIP para cargar por lote.">
+      <app-manual titulo="Subirlo a mano" [bajada]="'ARBA · Retenciones · ' + datosManual().periodo_nombre" [capitulos]="manual()" [clave]="datosManual().periodo" />
+    </app-encabezado>
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 
@@ -434,6 +441,20 @@ export class Retenciones {
     this.proceso.escuchar(() => void this.listar());
   }
 
+  /** El manual habla de lo último que se generó; si no hay nada, del período elegido. */
+  protected readonly datosManual = computed<DatosManualArba>(() => {
+    const h = this.hecho();
+    return {
+      periodo: h?.periodo ?? this.periodo(),
+      periodo_nombre: h?.periodo_nombre ?? this.nombreQuincena(),
+      zip: h?.zip ?? '',
+      nombre: this.nombreArba(),
+      lineas: h?.lineas,
+      total: h?.total_retencion,
+    };
+  });
+  protected readonly manual = computed(() => manualRetenciones(this.datosManual()));
+
   protected nombreArba(): string {
     return `ER-${this.cuitAgente() || 'CUIT'}-${this.periodo()}-6-LOTE${this.lote() || 1}`;
   }
@@ -608,7 +629,7 @@ export class Retenciones {
         importe: x.importe.toFixed(2),
       }));
       const h = await this.api.post<GeneradoRetenciones>(`retenciones?${q}`, { original: await f.text(), filas });
-      this.hecho.set({ periodo: h.periodo!, periodo_nombre: h.periodo_nombre!, carpeta: h.carpeta, txt: h.txt, zip: h.zip });
+      this.hecho.set({ periodo: h.periodo!, periodo_nombre: h.periodo_nombre!, carpeta: h.carpeta, txt: h.txt, zip: h.zip, lineas: h.lineas, total_retencion: h.total_retencion });
       this.toast.ok('Excel, TXT y ZIP generados', h.zip);
       void this.listar();
     } catch (e) {

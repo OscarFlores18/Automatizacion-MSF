@@ -286,7 +286,7 @@ function aceptar() {
 CUENTAS = ["Caja", "Impuesto al Débito", "IVA Crédito Fiscal", "Impuesto al Crédito", "Impuesto Ley Computable"]
 
 
-def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS):
+def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS, excel=None):
     from contextlib import contextmanager
 
     pytest.importorskip("playwright")
@@ -302,7 +302,7 @@ def _xubio_falso(monkeypatch, menu, cuentas=CUENTAS):
     def contestar(ruta):
         camino = ruta.request.url.split("xubio.com", 1)[1].split("?")[0]
         if camino == "/mayor.xlsx":
-            return ruta.fulfill(body=mayor(), headers={"Content-Disposition": "attachment; filename=m.xlsx"})
+            return ruta.fulfill(body=excel or mayor(), headers={"Content-Disposition": "attachment; filename=m.xlsx"})
         ruta.fulfill(body=f"<meta charset='utf-8'>{cuerpos.get(camino, '')}", content_type="text/html")
 
     @contextmanager
@@ -328,6 +328,91 @@ def test_el_bot_baja_el_mayor_de_esba_con_los_filtros(api, monkeypatch):
     assert xubio.bajar_mayor(p, "2026-11") == {"movimientos": 5}
     r = api.get(URL).json()
     assert r["archivos"]["mayor"] | {"cargado": "", "tamano": 0} == {"nombre": "libro mayor imp debito y credito noviembre 2026.xlsx", "origen": "Bot de Xubio", "cargado": "", "tamano": 0}
+
+
+def _controlar(api, monkeypatch, excel):
+    from app import procesos
+    from app.bots import navegador
+
+    xubio = _xubio_falso(monkeypatch, "<a href='/NXV/contabilidad/mayor'>Libro Mayor</a>", excel=excel)
+    monkeypatch.setattr(navegador, "oculto", lambda: False)
+    vistas = []
+
+    def mirar(pagina, p):  # la persona: la ventana sigue en el Libro Mayor y el resultado ya se ve en la página
+        vistas.append((pagina.url.rstrip("#"), p.resultado["en_cero"], p.registro[-1]["nivel"]))
+
+    monkeypatch.setattr(xubio, "_esperar_a_la_persona", mirar)
+    p = procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t")
+    antes = api.get(URL).json()["archivos"]
+    r = xubio.controlar_asiento(p, "2026-11")
+    assert [v[0] for v in vistas] == ["https://xubio.com/NXV/contabilidad/mayor"] and vistas[0][1:] == (r["en_cero"], "aviso")
+    d = api.get(URL).json()
+    assert d["archivos"] == antes  # el Libro Mayor cargado no cambia
+    return r, d["asiento"], p.registro[-1]
+
+
+def test_el_bot_controla_que_quedaron_en_cero_y_espera_en_esa_pantalla(api, monkeypatch):
+    preparar(api)
+    r, a, ultima = _controlar(api, monkeypatch, mayor([*MOVIMIENTOS, *HECHO], agrupado=True))
+    assert r == {"en_cero": True} and ultima["nivel"] == "ok" and "quedaron en cero" in ultima["texto"]
+    assert a["revision"]["respuesta"] == "si" and a["revision"]["por"] == "bot"
+    assert [(c["debe"], c["haber"], c["saldo"]) for c in a["control"]["cuentas"]] == [(1100.5, 1100.5, 0), (220.25, 220.25, 0)]
+    # Cambiar un archivo borra el control.
+    assert subir(api, "mayor", mayor()).json()["asiento"]["control"] is None
+
+
+def test_si_queda_saldo_el_bot_lo_dice_y_no_deja_pasar_a_arca(api, monkeypatch):
+    preparar(api)
+    api.put(f"{URL}/asiento", json={"respuesta": "si"})
+    r, a, ultima = _controlar(api, monkeypatch, mayor([*MOVIMIENTOS, HECHO[0]], agrupado=True))
+    assert r == {"en_cero": False, "estado": "con_pendientes"} and a["revision"]["respuesta"] == "no"
+    assert "«Impuesto al crédito» 220,25" in ultima["texto"] and "al débito»" not in ultima["texto"]
+    assert api.post(f"{URL}/bot/arca").status_code == 409
+
+
+def test_con_una_duda_el_bot_no_contesta_por_la_persona(api):
+    preparar(api)
+    ajuste = [(f, c, "Ajuste", d, h) for f, c, _, d, h in HECHO]
+    otro = ("21/11/2026", "Impuesto al débito", "BBVA Francés", 10, 0)
+    cierra = ("30/11/2026", "Impuesto al débito", "RECLASIFICACION", 0, 10)
+    for excel, duda in ((mayor([*MOVIMIENTOS, *HECHO]), "No se pudo leer el saldo"),
+                        (mayor([*MOVIMIENTOS, *ajuste], agrupado=True), "no es el asiento"),
+                        (mayor([*MOVIMIENTOS, otro, *HECHO, cierra], agrupado=True), "volvé a traerlo"),
+                        (mayor([*MOVIMIENTOS[:3], HECHO[0]], agrupado=True), "«Impuesto al crédito» no tiene movimientos")):
+        control = dc.controlar_asiento("2026-11", excel)
+        assert control["en_cero"] is None and duda in " ".join(control["dudas"])
+        assert api.get(URL).json()["asiento"]["revision"] is None
+
+
+def test_si_no_puede_leer_el_excel_igual_deja_la_pantalla(api, monkeypatch):
+    preparar(api)
+    r, a, ultima = _controlar(api, monkeypatch, b"hola")
+    assert r == {"en_cero": None, "estado": "con_pendientes"} and a["revision"] is None and "no pudo leer" in ultima["texto"]
+
+
+def test_el_control_no_toca_lo_compensado_y_pide_credencial(api):
+    assert "papeles" in api.post(f"{URL}/bot/asiento").json()["detail"]
+    preparar(api)
+    assert "credencial de Xubio" in api.post(f"{URL}/bot/asiento").json()["detail"]
+    api.put(f"{URL}/asiento", json={"respuesta": "si"})
+    api.put(f"{URL}/compensaciones/BBVA", json={"anticipo": "7", "numero": "1"})
+    assert dc.controlar_asiento("2026-11", mayor(agrupado=True))["en_cero"] is False
+    assert api.get(URL).json()["asiento"]["revision"]["respuesta"] == "si"
+
+
+def test_la_espera_termina_cuando_cierran_chrome():
+    pytest.importorskip("playwright")
+    from app import procesos
+    from app.bots import xubio
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        chrome = pw.chromium.launch(channel="chrome", headless=True)
+        pagina = chrome.new_page()
+        pagina.evaluate("() => { setTimeout(() => window.close(), 1200); }")
+        xubio._esperar_a_la_persona(pagina, procesos.Proceso(id="t", periodo=procesos.GENERAL, titulo="t"))
+        assert pagina.is_closed()
+        chrome.close()
 
 
 def test_si_la_pantalla_no_es_la_esperada_frena_con_captura(api, monkeypatch):

@@ -417,6 +417,18 @@ def bajar_mayor_xubio(periodo: str):
     return procesos.iniciar(procesos.GENERAL, f"{xubio.TITULO} {periodo}", lambda p: xubio.bajar_mayor(p, periodo), "debito-credito").a_dict()
 
 
+@app.post("/api/debito-credito/{periodo}/bot/asiento", status_code=202)
+def controlar_asiento_xubio(periodo: str):
+    """Mira en el Libro Mayor de Xubio si las dos cuentas quedaron en cero y se queda en esa pantalla. Solo lee."""
+    from .bots import xubio
+
+    if not debito_credito.resumen(periodo)["listo"]:
+        raise servicio.ErrorDeUso("Primero resolvé lo que falta en los papeles de trabajo.")
+    if not cuenta.leer("xubio"):
+        raise servicio.ErrorDeUso("Falta la credencial de Xubio: cargala en Credenciales.")
+    return procesos.iniciar(procesos.GENERAL, f"{xubio.TITULO_CONTROL} {periodo}", lambda p: xubio.controlar_asiento(p, periodo), "debito-credito").a_dict()
+
+
 @app.post("/api/debito-credito/{periodo}/bot/arca", status_code=202)
 def abrir_arca(periodo: str):
     """Entra a ARCA y deja abierta «Utilización de Créditos Especiales»: la persona completa y confirma."""

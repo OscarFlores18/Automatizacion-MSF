@@ -10,8 +10,10 @@ import { Alerta } from '../../shared/components/alerta';
 import { AvanceBot } from '../../shared/components/avance-bot';
 import { Encabezado } from '../../shared/components/encabezado';
 import { Icono } from '../../shared/components/icono';
+import { Manual } from '../../shared/components/manual';
 import { Plegable } from '../../shared/components/plegable';
 import { nombresMeses } from '../../shared/models/modelos';
+import { DatosManualArba, manualPercepciones } from '../../shared/manual-arba';
 import { CuitPipe } from '../../shared/pipes/cuit.pipe';
 
 /** Una línea del lote tal como viene del backend. */
@@ -57,6 +59,8 @@ interface Hecho {
   zip_sin_hash: string;
   md5: string;
   avisos: string[];
+  lineas?: number;
+  total_importe?: string;
 }
 
 /** Una línea en la página: se puede editar, sacar o agregar. */
@@ -107,7 +111,7 @@ const MAXIMO_VISIBLE = 500;
  * «Subir a ARBA» abre el recorrido hasta año y mes y frena: no sube nada.
  */
 @Component({
-  imports: [Alerta, AvanceBot, CuitPipe, DecimalPipe, Encabezado, FormsModule, Icono, Plegable],
+  imports: [Alerta, AvanceBot, CuitPipe, DecimalPipe, Encabezado, FormsModule, Icono, Manual, Plegable],
   styles: `
     .pc-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
     @media (max-width: 1100px) { .pc-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -169,7 +173,9 @@ const MAXIMO_VISIBLE = 500;
     <app-encabezado
       titulo="ARBA Percepciones"
       bajada="Actividad 7. Cargá el TXT de SAP y el Excel: la alícuota de la columna G reemplaza la del TXT. Salen el TXT y el ZIP con el nombre de ARBA y el ZIP con el hash (lo que hace GenHash)."
-    />
+    >
+      <app-manual titulo="Subirlo a mano" [bajada]="'ARBA · Percepciones · ' + datosManual().periodo_nombre" [capitulos]="manual()" [clave]="datosManual().periodo" />
+    </app-encabezado>
 
     @if (error().length) { <app-alerta nivel="error" [mensajes]="error()" [descartable]="true" (cerrado)="error.set([])" /> }
 
@@ -662,6 +668,20 @@ export class Percepciones {
       this.error.set(explicar(e));
     }
   }
+
+  /** El manual habla de lo último que se generó; si no hay nada, del período elegido. */
+  protected readonly datosManual = computed<DatosManualArba>(() => {
+    const h = this.hecho();
+    return {
+      periodo: h?.periodo ?? this.periodo(),
+      periodo_nombre: h?.periodo_nombre ?? this.nombrePeriodo(),
+      zip: h?.zip ?? '',
+      nombre: this.nombreArba(),
+      lineas: h?.lineas,
+      total: h?.total_importe,
+    };
+  });
+  protected readonly manual = computed(() => manualPercepciones(this.datosManual()));
 
   protected nombreArba(): string {
     return `AR-${this.cuitAgente() || 'CUIT'}-${this.periodo()}-${this.actividad()}-LOTE${this.lote() || 1}`;

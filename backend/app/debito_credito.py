@@ -355,7 +355,7 @@ def cargar(periodo: str, cual: str, nombre: str, contenido: bytes, origen: str =
         else:
             _leer_papel(_abrir(contenido, "los papeles de trabajo"), periodo)
         estado["archivos"][cual] = {**_guardar_archivo(periodo, cual, nombre, contenido), "origen": origen}
-        estado["asiento"] = None
+        estado["asiento"] = estado["control"] = None
         _grabar(periodo, estado)
     return resumen(periodo)
 
@@ -392,7 +392,7 @@ def quitar(periodo: str, cual: str) -> dict:
             raise NoExiste("Ese archivo ya no está cargado.")
         if cual == "mayor":
             estado["bancos"] = {}
-        estado["asiento"] = None
+        estado["asiento"] = estado["control"] = None
         _grabar(periodo, estado)
     return resumen(periodo)
 
@@ -524,7 +524,7 @@ def resumen(periodo: str) -> dict:
         "lineas": [{"cuenta": CUENTAS["debito"], "debe": 0, "haber": _plata(pasar["debito"])},
                    {"cuenta": CUENTAS["credito"], "debe": 0, "haber": _plata(pasar["credito"])},
                    {"cuenta": COMPUTABLE, "debe": _plata(total), "haber": 0}],
-        "revision": estado["asiento"],
+        "revision": estado["asiento"], "control": estado.get("control"),
     }
     importes = {b: sum(por_banco[b].values(), CERO) for b in columnas if any(por_banco[b].values())}
     resto = sum(importes.values(), CERO)
@@ -654,6 +654,41 @@ def confirmar_asiento(periodo: str, respuesta: str) -> dict:
         estado["asiento"] = {"respuesta": respuesta, "cuando": datetime.now().isoformat(timespec="seconds")}
         _grabar(periodo, estado)
     return resumen(periodo)
+
+
+def controlar_asiento(periodo: str, contenido: bytes) -> dict:
+    """Con el Libro Mayor recién bajado: ¿las dos cuentas quedaron en cero? No cambia el Libro Mayor
+    cargado. Solo contesta «sí» si está todo claro; con una duda, contesta la persona."""
+    mayor = leer_mayor(contenido, periodo)
+    with _candado:
+        usados = {c["cuenta"]: c["debe"] for c in resumen(periodo)["cuentas"]}
+        cuentas, dudas = [], []
+        for c, nombre in CUENTAS.items():
+            suyos = [m for m in mayor.movimientos if m.cuenta == c]
+            debe, haber = (sum((getattr(m, que) for m in suyos), CERO) for que in ("debe", "haber"))
+            saldo = mayor.saldos.get(c)
+            cuentas.append({"nombre": nombre, "debe": _plata(debe), "haber": _plata(haber), "saldo": None if saldo is None else _plata(saldo)})
+            if not suyos:
+                dudas.append(f"«{nombre}» no tiene movimientos en el mes.")
+            elif saldo is None:
+                dudas.append(f"No se pudo leer el saldo de «{nombre}».")
+            elif debe == haber and saldo:
+                dudas.append(f"En «{nombre}» el mes da cero, pero arrastra {_pesos(saldo)} de meses anteriores.")
+            elif debe != haber and not saldo:
+                dudas.append(f"«{nombre}» termina en cero, pero el Debe y el Haber del mes no son iguales.")
+            if suyos and _plata(debe) != usados.get(c):
+                dudas.append(f"El Debe de «{nombre}» en Xubio es {_pesos(debe)} y el que usó la app es {_pesos(Decimal(str(usados.get(c, 0))))}: en Archivos, sacá el Libro Mayor con la X y volvé a traerlo.")
+        if any(m.haber and "reclasif" not in _normalizar(m.detalle) for m in mayor.movimientos):
+            dudas.append("En el Haber hay algo que no es el asiento de reclasificación.")
+        en_cero = False if any(c["saldo"] for c in cuentas) else None if dudas else True
+        estado = _estado(periodo)
+        cuando = datetime.now().isoformat(timespec="seconds")
+        estado["control"] = {"en_cero": en_cero, "cuentas": cuentas, "dudas": dudas, "cuando": cuando}
+        respuesta = {True: "si", False: "no"}.get(en_cero)
+        if respuesta and not estado["compensaciones"] and (estado["asiento"] or {}).get("respuesta") != respuesta:
+            estado["asiento"] = {"respuesta": respuesta, "cuando": cuando, "por": "bot"}
+        _grabar(periodo, estado)
+    return estado["control"]
 
 
 def registrar_compensacion(periodo: str, banco: str, anticipo: str, numero: str) -> dict:

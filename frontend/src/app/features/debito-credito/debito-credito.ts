@@ -1,5 +1,5 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, explicar } from '../../core/services/api';
@@ -73,7 +73,9 @@ interface Resumen {
     /** El asiento del mes ya figura en el Libro Mayor: cuál es. */
     ya_hecho: string | null;
     lineas: { cuenta: string; debe: number; haber: number }[];
-    revision: { respuesta: 'si' | 'no'; cuando: string } | null;
+    revision: { respuesta: 'si' | 'no'; cuando: string; por?: 'bot' } | null;
+    /** Lo que leyó el bot en Xubio. `en_cero` nulo: no lo pudo asegurar y contesta la persona. */
+    control: { en_cero: boolean | null; cuando: string; dudas: string[]; cuentas: { nombre: string; debe: number; haber: number; saldo: number | null }[] } | null;
   } | null;
   compensaciones: Compensacion[];
   listo: boolean;
@@ -137,6 +139,8 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
     .dc-importe { font-size: 1.5rem; font-weight: 800; }
     .dc-copiar { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-left: 4px; border: 1px solid var(--color-borde); border-radius: 6px; background: var(--color-panel); color: var(--color-tenue); cursor: pointer; vertical-align: middle; }
     .dc-copiar:hover { color: var(--color-acento); }
+    .dc-cero { color: var(--color-ok-texto); }
+    .dc-saldo { color: var(--color-error-texto); }
     tfoot td { font-weight: 800; }
   `,
   template: `
@@ -280,14 +284,34 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
             </div>
             <div class="dc-caja mt-3">
               <h3>¿Impuesto al débito e Impuesto al crédito quedaron en cero en Xubio?</h3>
-              @if (a.ya_hecho && !a.revision) { <p class="mf-sub">En el Libro Mayor del {{ d.archivos.mayor?.cargado | date: 'dd/MM HH:mm' }} las dos figuran en cero. Confirmalo para pasar a ARCA.</p> }
-              @if (a.revision; as r) {
-                <p class="text-sm">@if (r.respuesta === 'si') { <span class="mf-badge mf-badge-ok">Sí, quedaron en cero</span> } @else { <span class="mf-badge mf-badge-error">Todavía tienen saldo</span> } <span class="mf-tenue">{{ r.cuando | date: 'dd/MM/yyyy HH:mm' }}</span></p>
-                @if (r.respuesta === 'no') { <p class="mf-sub">Revisá el asiento en Xubio. Cuando queden en cero, marcá «Sí» para pasar a ARCA.</p> }
+              @if (a.control; as c) {
+                <div class="mf-scroll">
+                  <table class="mf-tabla">
+                    <thead><tr><th>Lo que leyó el bot</th><th class="num">Debe</th><th class="num">Haber</th><th class="num">Saldo</th></tr></thead>
+                    <tbody>
+                      @for (l of c.cuentas; track l.nombre) {
+                        <tr><td class="font-semibold">{{ l.nombre }}</td><td class="num">{{ l.debe | number: '1.2-2' }}</td><td class="num">{{ l.haber | number: '1.2-2' }}</td>
+                          <td class="num font-bold" [class.dc-cero]="l.saldo === 0" [class.dc-saldo]="l.saldo">{{ l.saldo === null ? 'No se leyó' : (l.saldo | number: '1.2-2') }}</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+                <p class="mf-sub">Leído en Xubio el {{ c.cuando | date: 'dd/MM HH:mm' }}, del {{ d.fecha_desde }} al {{ d.fecha_hasta }}.</p>
+                @if (c.dudas.length) { <app-alerta nivel="aviso" [titulo]="c.en_cero === null ? 'El bot no lo pudo asegurar: contestalo vos' : 'Para revisar'" [mensajes]="c.dudas" /> }
               }
+              @if (a.ya_hecho && !a.revision && !a.control) { <p class="mf-sub">En el Libro Mayor del {{ d.archivos.mayor?.cargado | date: 'dd/MM HH:mm' }} las dos figuran en cero. Confirmalo para pasar a ARCA.</p> }
+              @if (a.revision; as r) {
+                <p class="text-sm">@if (r.respuesta === 'si') { <span class="mf-badge mf-badge-ok">Sí, quedaron en cero</span> } @else { <span class="mf-badge mf-badge-error">Todavía tienen saldo</span> } <span class="mf-tenue ml-1">{{ r.por === 'bot' ? 'Lo controló el bot' : 'Lo marcaste vos' }} · {{ r.cuando | date: 'dd/MM/yyyy HH:mm' }}</span></p>
+                @if (r.respuesta === 'no') { <p class="mf-sub">Revisá el asiento en Xubio. Cuando lo corrijas, volvé a controlarlo para pasar a ARCA.</p> }
+              }
+              @if (a.revision?.respuesta !== 'si' && !controlando()) { <p class="mf-sub">El bot abre el Libro Mayor del mes en Xubio, lee los saldos y te deja la pantalla abierta para que la veas. No cambia nada.</p> }
+              <div class="dc-botones">
+                <button type="button" class="mf-btn mf-btn-chico" [class.mf-btn-suave]="a.revision?.respuesta === 'si'" [disabled]="ocupado() || proceso.corriendo() || !credencial()" (click)="lanzar('asiento')"><app-icono nombre="refrescar" [tamano]="15" /> {{ controlando() ? 'El bot está en Xubio…' : a.control ? 'Controlar de nuevo con el bot' : 'Controlar con el bot' }}</button>
+                @if (a.revision?.respuesta === 'si') { <button type="button" class="mf-btn mf-btn-chico" (click)="elegida.set('arca')">Seguir con ARCA →</button> }
+              </div>
               @if (!hayHechas()) {
-                <div class="dc-botones">
-                  <button type="button" class="mf-btn mf-btn-chico" [disabled]="ocupado()" (click)="revisar('si')">Sí, las dos en cero</button>
+                <div class="dc-botones"><span class="mf-sub">O contestalo vos:</span>
+                  <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="ocupado()" (click)="revisar('si')">Sí, las dos en cero</button>
                   <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" [disabled]="ocupado()" (click)="revisar('no')">No, queda saldo</button>
                 </div>
               }
@@ -350,12 +374,13 @@ type Pestana = 'archivos' | 'asiento' | 'arca';
               <button type="button" class="mf-btn w-full" [disabled]="ocupado() || proceso.corriendo() || !credencialArca()" (click)="lanzar('arca')">Abrir ARCA con el bot</button>
             }
           } @else {
-            @if (procesoXubio(); as p) { <app-avance-bot [proceso]="p" nombre="Libro Mayor" /> }
+            @if (pestana() === 'asiento' && procesoControl(); as p) { <app-avance-bot [proceso]="p" nombre="Control del asiento" /> }
+            @else if (procesoXubio(); as p) { <app-avance-bot [proceso]="p" nombre="Libro Mayor" /> }
             @else if (d.archivos.mayor; as m) {
               <p class="m-0 text-sm"><b>Libro Mayor traído</b> el {{ m.cargado | date: 'dd/MM HH:mm' }}.<br /><span class="mf-tenue">{{ d.movimientos.length }} movimientos, del {{ d.fecha_desde }} al {{ d.fecha_hasta }}</span></p>
             } @else { <p class="mf-sub m-0">Arranca solo cuando cargás los papeles de trabajo. Lee el Libro Mayor y no cambia nada en Xubio.</p> }
             @if (credencial() === false) { <p class="mf-ayuda m-0">Falta la cuenta de Xubio: cargala en <a routerLink="/configuracion/credenciales">Credenciales</a>.</p> }
-            @if (proceso.corriendo() && !trayendo()) { <p class="mf-sub m-0">Hay otro bot trabajando: cuando termine se puede usar este.</p> }
+            @if (proceso.corriendo() && !trayendo() && !(controlando() && pestana() === 'asiento')) { <p class="mf-sub m-0">Hay otro bot trabajando: cuando termine se puede usar este.</p> }
           }
         </section>
 
@@ -426,6 +451,10 @@ export class DebitoCredito implements OnDestroy {
   });
   protected readonly procesoXubio = this.procesoDe(/Xubio/);
   protected readonly procesoArca = this.procesoDe(/ARCA/);
+  protected readonly procesoControl = this.procesoDe(/Control del asiento/);
+  protected readonly controlando = computed(() => this.procesoControl()?.estado === 'corriendo');
+  /** El bot ya leyó los saldos, aunque siga esperando con la ventana abierta. */
+  private readonly controlLeido = computed(() => (this.procesoControl()?.resultado?.en_cero !== undefined ? this.procesoControl()!.id : null));
   protected readonly trayendo = computed(() => this.procesoXubio()?.estado === 'corriendo');
   /** No se cambian los archivos con compensaciones hechas ni mientras el bot los está trayendo. */
   protected readonly bloqueado = computed(() => this.ocupado() || this.hayHechas() || this.proceso.corriendo());
@@ -461,6 +490,9 @@ export class DebitoCredito implements OnDestroy {
   });
 
   constructor() {
+    effect(() => {
+      if (this.controlLeido()) untracked(() => void this.traer());
+    });
     void this.empezar();
     Promise.all([this.config.credenciales(), this.config.ajustes()]).then(
       ([c, a]) => {
@@ -593,7 +625,7 @@ export class DebitoCredito implements OnDestroy {
     return this.lanzar('mayor');
   }
 
-  protected async lanzar(bot: 'mayor' | 'arca'): Promise<void> {
+  protected async lanzar(bot: 'mayor' | 'asiento' | 'arca'): Promise<void> {
     this.error.set([]);
     try {
       await this.api.post(`debito-credito/${this.periodo()}/bot/${bot}`);

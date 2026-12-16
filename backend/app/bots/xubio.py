@@ -1,4 +1,5 @@
-"""Xubio: baja el Libro Mayor del mes. SOLO LEE: no crea, no guarda ni modifica nada.
+"""Xubio: baja el Libro Mayor del mes y controla que el asiento haya dejado las cuentas en cero.
+SOLO LEE: no crea, no guarda ni modifica nada.
 
 Recorrido: Contabilidad → Libro Mayor → «Elige los filtros» (fechas del mes; cuentas Impuesto al
 débito e Impuesto al crédito) → Aceptar → Acciones → Exportar → Exportar a Excel.
@@ -30,7 +31,10 @@ INGRESO = (
     "%26client_id%3Dxubio%26state%3Dxubio%26nonce%3D6890436f8d7e8befea5fd4302e574b5d"
 )
 PASOS = ["Abrir Chrome", "Entrar a Xubio", "Elegir la empresa", "Contabilidad → Libro Mayor", "Filtros del mes", "Exportar Excel"]
+PASOS_CONTROL = [*PASOS[:5], "Leer los saldos", "Mirá el resultado en la ventana de Chrome"]
 TITULO = "Libro Mayor de Xubio"
+TITULO_CONTROL = "Control del asiento"
+ESPERA_FINAL_S = 60 * 60
 _EMPRESA = "#resaltarCompania"
 _SOCIETARIO = re.compile(r"\b(s a s|s a|sas|sa|s r l|srl)\b")
 _FILTROS = "#FAFWebReportFilterPopupDiv"  # la ventana «Elige los filtros»
@@ -226,32 +230,84 @@ def _exportar(pagina, p: Proceso) -> bytes:
     return Path(descarga.value.path()).read_bytes()
 
 
-def bajar_mayor(p: Proceso, periodo: str) -> dict:
+def _traer_excel(pagina, p: Proceso, periodo: str, pasos: list[str]) -> bytes:
+    """Los pasos 2 a 6: del ingreso al Excel del mes. La pantalla queda en el Libro Mayor filtrado."""
     from playwright.sync_api import Error
 
-    fechas = debito_credito.resumen(periodo)
-    total = len(PASOS)
-    p.avance(PASOS[0], 1, total)
-    with navegador.abrir() as pagina:
-        p.avance(PASOS[1], 2, total)
-        ingresar(pagina, p)
+    fechas, total = debito_credito.resumen(periodo), len(pasos)
+    p.avance(pasos[1], 2, total)
+    ingresar(pagina, p)
+    p.seguir()
+    p.avance(pasos[2], 3, total)
+    elegir_empresa(pagina, p)
+    p.seguir()
+    p.avance(pasos[3], 4, total)
+    _abrir_mayor(pagina, p)
+    p.seguir()
+    try:
+        p.avance(pasos[4], 5, total)
+        _filtrar(pagina, p, fechas["fecha_desde"], fechas["fecha_hasta"])
         p.seguir()
-        p.avance(PASOS[2], 3, total)
-        elegir_empresa(pagina, p)
-        p.seguir()
-        p.avance(PASOS[3], 4, total)
-        _abrir_mayor(pagina, p)
+        p.avance(pasos[5], 6, total)
+        return _exportar(pagina, p)
+    except Error as e:
+        if navegador.cerrado(e):
+            raise
+        raise _no_coincide(pagina, p, "la pantalla no es como se esperaba") from e
+
+
+def _esperar_a_la_persona(pagina, p: Proceso) -> None:
+    """La pantalla queda quieta hasta que la persona cierra Chrome (o una hora, o Cancelar)."""
+    from playwright.sync_api import Error
+
+    fin = time.monotonic() + ESPERA_FINAL_S
+    while not pagina.is_closed() and time.monotonic() < fin:
         p.seguir()
         try:
-            p.avance(PASOS[4], 5, total)
-            _filtrar(pagina, p, fechas["fecha_desde"], fechas["fecha_hasta"])
-            p.seguir()
-            p.avance(PASOS[5], 6, total)
-            contenido = _exportar(pagina, p)
+            pagina.wait_for_timeout(1000)  # así Playwright se entera de que la cerraron
         except Error as e:
             if navegador.cerrado(e):
-                raise
-            raise _no_coincide(pagina, p, "la pantalla no es como se esperaba") from e
+                return
+            raise
+
+
+def _contar(control: dict) -> tuple[str, str]:
+    """Cómo quedaron las cuentas, en una frase."""
+    if control["en_cero"]:
+        return "Impuesto al débito e Impuesto al crédito quedaron en cero.", "ok"
+    if control["en_cero"] is None:
+        return "El bot no pudo asegurar que quedaron en cero: " + " ".join(control["dudas"]), "aviso"
+    saldos = [f"«{c['nombre']}» {debito_credito._pesos(debito_credito.Decimal(str(c['saldo'])))}" for c in control["cuentas"] if c["saldo"]]
+    return " ".join([f"Todavía queda saldo: {' y '.join(saldos)}.", *control["dudas"]]), "aviso"
+
+
+def controlar_asiento(p: Proceso, periodo: str) -> dict:
+    """¿Las dos cuentas quedaron en cero? Lo lee del Excel del Libro Mayor (el mismo que ya se sabe
+    leer) y deja la ventana en esa pantalla para que la persona también lo vea."""
+    total = len(PASOS_CONTROL)
+    p.avance(PASOS_CONTROL[0], 1, total)
+    with navegador.abrir() as pagina:
+        contenido = _traer_excel(pagina, p, periodo, PASOS_CONTROL)
+        try:
+            control = debito_credito.controlar_asiento(periodo, contenido)
+            texto, nivel = _contar(control)
+        except MayorInvalido as e:
+            control, texto, nivel = {"en_cero": None}, f"El bot no pudo leer los saldos: {e} Miralos en la pantalla.", "aviso"
+        p.resultado = {"en_cero": control["en_cero"]}  # la página lo muestra sin esperar a que se cierre Chrome
+        p.anotar(texto, nivel)
+        navegador.guardar_captura(pagina, "xubio-control-asiento")
+        if not navegador.oculto():
+            p.avance(PASOS_CONTROL[6], 7, total)
+            p.anotar(f"{texto} Cuando termines de mirar, cerrá la ventana de Chrome.", "aviso")
+            _esperar_a_la_persona(pagina, p)
+    p.anotar(f"{texto} En Xubio no se cambió nada.", nivel)
+    return {"en_cero": control["en_cero"], **({} if control["en_cero"] else {"estado": "con_pendientes"})}
+
+
+def bajar_mayor(p: Proceso, periodo: str) -> dict:
+    p.avance(PASOS[0], 1, len(PASOS))
+    with navegador.abrir() as pagina:
+        contenido = _traer_excel(pagina, p, periodo, PASOS)
     nombre = f"libro mayor imp debito y credito {debito_credito.nombre_mes(periodo)}.{'xls' if contenido[:4] == debito_credito.XLS else 'xlsx'}"
     try:
         r = debito_credito.cargar(periodo, "mayor", nombre, contenido, origen="Bot de Xubio")

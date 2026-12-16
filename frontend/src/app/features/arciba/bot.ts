@@ -5,10 +5,11 @@ import { AvanceBot } from '../../shared/components/avance-bot';
 import { Icono } from '../../shared/components/icono';
 import { ArcibaService } from './arciba.service';
 import { ArcibaMarco } from './marco';
+import { VistaTxtArciba } from './vista-txt';
 
 /** Paso 7: el TXT final aprobado, para subir a e-ARCIBA. La carga del bot está apagada: solo se puede ensayar. */
 @Component({
-  imports: [ArcibaMarco, AvanceBot, DatePipe, DecimalPipe, Icono],
+  imports: [ArcibaMarco, AvanceBot, DatePipe, DecimalPipe, Icono, VistaTxtArciba],
   styles: `
     .bt-grilla { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
     @media (max-width: 960px) { .bt-grilla { grid-template-columns: minmax(0, 1fr); } }
@@ -35,7 +36,7 @@ import { ArcibaMarco } from './marco';
     .bt-caja p { margin: 10px 0 0; color: var(--color-tenue); font-size: 0.9rem; }
   `,
   template: `
-    <app-arciba-marco ruta="/arciba/bot" [bajada]="s.periodo.nombre() ? s.periodo.nombre() + ' · Bajá el TXT aprobado y subilo en e-ARCIBA' : ''">
+    <app-arciba-marco ruta="/arciba/bot" [bajada]="s.periodo.nombre() ? s.periodo.nombre() + ' · Mirá el TXT aprobado, bajalo y subilo en e-ARCIBA' : ''">
       @if (s.datos(); as d) {
         <div class="bt-grilla">
           <div class="flex min-w-0 flex-col gap-4">
@@ -50,6 +51,7 @@ import { ArcibaMarco } from './marco';
               </div>
               <div class="bt-acciones">
                 <a class="mf-btn" [href]="s.archivo('txt')" download><app-icono nombre="descargar" /> Descargar TXT final</a>
+                <app-arciba-vista-txt />
                 @if (d.totales.lineas_nc) { <a class="mf-btn mf-btn-suave" [href]="s.archivo('txt_nc')" download><app-icono nombre="descargar" /> TXT de notas de crédito</a> }
                 <a class="mf-btn mf-btn-suave" [href]="s.archivo('excel_final')" download><app-icono nombre="planilla" /> Excel</a>
               </div>

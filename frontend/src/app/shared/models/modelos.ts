@@ -230,6 +230,8 @@ export interface Proceso {
     /** Bot de consulta de CUIT en AGIP: se va completando mientras busca. */
     busqueda?: { hechos: number; total: number; documento: string; razon_social: string };
     corregidos?: { documento: string; razon_social: string; en: string; situacion: string; inscripcion: string | null }[];
+    /** Control del asiento de Xubio: nulo si el bot no lo pudo asegurar. */
+    en_cero?: boolean | null;
     sin_resolver?: { documento: string; razon_social: string; leido: string; motivo: string }[];
   };
   cancelar_pedido: boolean;

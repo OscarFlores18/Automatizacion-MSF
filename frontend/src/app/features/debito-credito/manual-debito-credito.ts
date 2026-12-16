@@ -68,7 +68,7 @@ export function manualDebitoCredito(d: DatosManual, empresa: string): CapituloMa
     },
     {
       titulo: 'Asiento en Xubio',
-      quien: 'Lo hacés vos',
+      quien: 'Lo hacés vos · el bot lo controla',
       intro: a?.ya_hecho ? 'Este mes ya figura hecho en Xubio: no lo cargues de nuevo. Así se hace:' : 'El asiento de reclasificación, que deja las dos cuentas en cero.',
       sitio: { nombre: 'Xubio', url: 'https://xubio.com/' },
       pasos: [
@@ -90,7 +90,15 @@ export function manualDebitoCredito(d: DatosManual, empresa: string): CapituloMa
           datos: a?.lineas.map((l) => ({ etiqueta: l.cuenta, valor: `${l.debe ? 'Debe' : 'Haber'}  ${plata(l.debe || l.haber)}`, copiar: pegar(l.debe || l.haber) })) ?? [],
         },
         { texto: 'Controlá que el Debe y el Haber den lo mismo y tocá *Guardar*.' },
-        { texto: 'Fijate en el Libro Mayor que *Impuesto al débito* e *Impuesto al crédito* queden en cero. Después, en la pestaña *Asiento en Xubio* de esta app, tocá *Sí, las dos en cero*.' },
+        { texto: 'En la pestaña *Asiento en Xubio* de esta app, tocá *Controlar con el bot*: lee los saldos en Xubio y te deja el Libro Mayor abierto. Cuando termines de mirarlo, cerrá esa ventana de Chrome.' },
+        {
+          texto: 'Para controlarlo sin el bot, filtrá el *Libro Mayor* así. El último *Saldo* de cada cuenta tiene que ser *0,00*. Después tocá *Sí, las dos en cero*.',
+          datos: [
+            { etiqueta: 'Desde', valor: d.fecha_desde, copiar: d.fecha_desde },
+            { etiqueta: 'Hasta', valor: d.fecha_hasta, copiar: d.fecha_hasta },
+            { etiqueta: 'Cuenta', valor: 'Impuesto al débito e Impuesto al crédito' },
+          ],
+        },
       ],
       ojo: a?.ya_hecho ? undefined : 'Antes de duplicar, fijate que el asiento de este mes no esté ya cargado.',
     },

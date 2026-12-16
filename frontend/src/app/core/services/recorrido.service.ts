@@ -65,7 +65,7 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     { objetivo: 'dc-papeles', titulo: 'Papeles de trabajo', texto: 'Cargá tu Excel acá. El mes se detecta solo y el bot trae el Libro Mayor de Xubio.', puntos: ['Tu Excel no se modifica: se completa una copia.', 'El bot en Xubio solo lee.'] },
     { objetivo: 'dc-mayor', titulo: 'El bot', texto: 'Acá ves qué está haciendo. En ARCA te deja en la pantalla y confirmás vos.' },
     { objetivo: 'dc-listo', titulo: 'Papeles completos', texto: 'Tu Excel con el mes completo, para verlo o descargarlo.' },
-    { objetivo: 'dc-asiento', titulo: 'El asiento', texto: 'Qué poner en cada lugar de Xubio. Lo cargás y guardás vos.' },
+    { objetivo: 'dc-asiento', titulo: 'El asiento', texto: 'Qué poner en cada lugar de Xubio. Lo cargás y guardás vos, y después el bot controla que quede en cero.' },
     { objetivo: 'dc-arca', titulo: 'ARCA', texto: 'El importe de cada banco para copiar. Cuando lo confirmás en ARCA, anotalo acá.' },
     { objetivo: 'dc-historial', titulo: 'Meses cargados', texto: 'Para volver a cualquier mes.' },
   ],
